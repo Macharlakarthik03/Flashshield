@@ -1,0 +1,147 @@
+{
+  "generatedAt": "2026-12-10T18:13:42.858Z",
+  "nodeVersion": "v24.18.0",
+  "platform": "win32-x64",
+  "configuration": {
+    "limit": 10,
+    "windowMs": 10000,
+    "tokenBucketCapacity": 10,
+    "tokenBucketRefillRatePerSec": 1
+  },
+  "headlineFinding": {
+    "boundaryClusterSpanMs": 990,
+    "requestsInDataset": 100,
+    "statedLimitPerWindow": 10,
+    "fixedWindowAllowed": 20,
+    "fixedWindowExcessRequests": 10,
+    "slidingWindowAllowed": 10,
+    "slidingWindowExcessRequests": 0,
+    "tokenBucketAllowed": 10,
+    "tokenBucketExcessRequests": 0,
+    "burstReductionCount": 10,
+    "description": "Within a 990ms boundary cluster (limit=10 per 10s), Fixed Window Counter admitted 20 requests (10 excess, 2x limit), whereas Sliding Window Counter admitted 10 (0 excess) and Token Bucket admitted 10 (0 excess)."
+  },
+  "workloads": {
+    "boundaryCluster": {
+      "name": "Boundary Burst Cluster (100 requests in 990ms across t=10s boundary)",
+      "datasetSize": 100,
+      "timeSpanMs": [
+        9500,
+        10490
+      ],
+      "results": [
+        {
+          "algorithm": "fixed-window",
+          "totalRequests": 100,
+          "allowed": 20,
+          "blocked": 80,
+          "configuredLimit": 10,
+          "excessOverLimit": 10,
+          "iterations": 1000,
+          "totalOperations": 100000,
+          "totalExecMs": 24.105,
+          "avgExecTimePerRequestUs": 0.241,
+          "throughputReqPerSec": 4148534
+        },
+        {
+          "algorithm": "sliding-window",
+          "totalRequests": 100,
+          "allowed": 10,
+          "blocked": 90,
+          "configuredLimit": 10,
+          "excessOverLimit": 0,
+          "iterations": 1000,
+          "totalOperations": 100000,
+          "totalExecMs": 119.085,
+          "avgExecTimePerRequestUs": 1.1909,
+          "throughputReqPerSec": 839736
+        },
+        {
+          "algorithm": "token-bucket",
+          "totalRequests": 100,
+          "allowed": 10,
+          "blocked": 90,
+          "configuredLimit": 10,
+          "excessOverLimit": 0,
+          "iterations": 1000,
+          "totalOperations": 100000,
+          "totalExecMs": 90.996,
+          "avgExecTimePerRequestUs": 0.91,
+          "throughputReqPerSec": 1098949
+        }
+      ]
+    },
+    "sustainedTraffic": {
+      "name": "Sustained Multi-Window Traffic (200 requests across 40s / 4 windows)",
+      "datasetSize": 200,
+      "timeSpanMs": [
+        0,
+        39800
+      ],
+      "results": [
+        {
+          "algorithm": "fixed-window",
+          "totalRequests": 200,
+          "allowed": 40,
+          "blocked": 160,
+          "configuredLimit": 10,
+          "excessOverLimit": 30,
+          "iterations": 500,
+          "totalOperations": 100000,
+          "totalExecMs": 4.153,
+          "avgExecTimePerRequestUs": 0.0415,
+          "throughputReqPerSec": 24080719
+        },
+        {
+          "algorithm": "sliding-window",
+          "totalRequests": 200,
+          "allowed": 37,
+          "blocked": 163,
+          "configuredLimit": 10,
+          "excessOverLimit": 27,
+          "iterations": 500,
+          "totalOperations": 100000,
+          "totalExecMs": 129.431,
+          "avgExecTimePerRequestUs": 1.2943,
+          "throughputReqPerSec": 772613
+        },
+        {
+          "algorithm": "token-bucket",
+          "totalRequests": 200,
+          "allowed": 49,
+          "blocked": 151,
+          "configuredLimit": 10,
+          "excessOverLimit": 39,
+          "iterations": 500,
+          "totalOperations": 100000,
+          "totalExecMs": 87.432,
+          "avgExecTimePerRequestUs": 0.8743,
+          "throughputReqPerSec": 1143743
+        }
+      ]
+    }
+  },
+  "memoryFootprint": {
+    "clientCount": 10000,
+    "results": [
+      {
+        "algorithm": "fixed-window",
+        "clientCount": 10000,
+        "heapDeltaKB": 2295.55,
+        "bytesPerClientEstimate": 235.1
+      },
+      {
+        "algorithm": "sliding-window",
+        "clientCount": 10000,
+        "heapDeltaKB": 1535.4,
+        "bytesPerClientEstimate": 157.2
+      },
+      {
+        "algorithm": "token-bucket",
+        "clientCount": 10000,
+        "heapDeltaKB": 1480.2,
+        "bytesPerClientEstimate": 151.6
+      }
+    ]
+  }
+}
