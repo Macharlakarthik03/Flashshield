@@ -165,6 +165,13 @@ test('POST /api/simulate, GET /api/dashboard, GET /api/sliding-window-state, and
     const logsData = await logsRes.json();
     assert.equal(logsData.total, 3);
     assert.ok(logsData.logs.every((l) => l.httpStatus === 429));
+
+    const benchRes = await fetch(`${baseUrl}/api/benchmarks`);
+    assert.equal(benchRes.status, 200);
+    const benchData = await benchRes.json();
+    assert.equal(benchData.available, true);
+    assert.equal(benchData.results.headlineFinding.fixedWindowExcessRequests, 10);
+    assert.equal(benchData.results.headlineFinding.slidingWindowExcessRequests, 0);
   } finally {
     server.close();
   }

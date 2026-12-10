@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" fill="none">
+  <rect width="920" height="420" rx="16" fill="#0b1120"/>
+  <text x="460" y="38" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="20" font-weight="700">FlashShield Architecture (SNIST Y24 Phase-2 ApiRateManager)</text>
+
+  <rect x="40" y="80" width="220" height="270" rx="12" fill="#111827" stroke="#38bdf8" stroke-width="2"/>
+  <text x="150" y="108" text-anchor="middle" fill="#38bdf8" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">React + Vite Frontend</text>
+  <text x="150" y="136" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">1. Flash Sale Home (Buy Now)</text>
+  <text x="150" y="160" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">2. Products Catalog</text>
+  <text x="150" y="184" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">3. Request Simulator</text>
+  <text x="150" y="208" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">4. Admin Dashboard</text>
+  <text x="150" y="232" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">5. Sliding Window Live</text>
+  <text x="150" y="256" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">6. Request Logs</text>
+  <text x="150" y="280" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">7. Algorithm Comparison</text>
+  <rect x="70" y="302" width="160" height="32" rx="6" fill="#1e293b" stroke="#334155"/>
+  <text x="150" y="322" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="12">Axios HTTP Client (/api)</text>
+
+  <path d="M265 215 H335" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+  <polygon points="335,209 347,215 335,221" fill="#38bdf8"/>
+
+  <rect x="350" y="80" width="230" height="270" rx="12" fill="#111827" stroke="#6366f1" stroke-width="2"/>
+  <text x="465" y="108" text-anchor="middle" fill="#818cf8" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">Node.js + Express API</text>
+  <text x="465" y="138" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">POST /api/purchase (200 / 429)</text>
+  <text x="465" y="162" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">POST /api/simulate</text>
+  <text x="465" y="186" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">GET/PUT /api/config</text>
+  <text x="465" y="210" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">GET /api/dashboard &amp; /api/logs</text>
+  <text x="465" y="234" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">GET /api/sliding-window-state</text>
+  <text x="465" y="258" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="12">GET /api/benchmarks</text>
+  <rect x="380" y="286" width="170" height="46" rx="6" fill="#1e293b" stroke="#334155"/>
+  <text x="465" y="306" text-anchor="middle" fill="#e2e8f0" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">RateLimitService</text>
+  <text x="465" y="323" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="11">Per-client ClientMutex</text>
+
+  <path d="M585 215 H645" stroke="#6366f1" stroke-width="3" stroke-linecap="round"/>
+  <polygon points="645,209 657,215 645,221" fill="#6366f1"/>
+
+  <rect x="660" y="80" width="220" height="78" rx="10" fill="#111827" stroke="#f59e0b" stroke-width="2"/>
+  <text x="770" y="106" text-anchor="middle" fill="#fbbf24" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">1. Fixed Window Counter</text>
+  <text x="770" y="128" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="11">Member 1 • Naive Baseline</text>
+  <text x="770" y="145" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="11">O(1) Time • O(1) Space/client</text>
+
+  <rect x="660" y="176" width="220" height="78" rx="10" fill="#111827" stroke="#22c55e" stroke-width="2"/>
+  <text x="770" y="202" text-anchor="middle" fill="#4ade80" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">2. Sliding Window Counter</text>
+  <text x="770" y="224" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="11">Member 2 • Weighted Overlap</text>
+  <text x="770" y="241" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="11">O(1) Time • O(1) Space/client</text>
+
+  <rect x="660" y="272" width="220" height="78" rx="10" fill="#111827" stroke="#a855f7" stroke-width="2"/>
+  <text x="770" y="298" text-anchor="middle" fill="#c084fc" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">3. Token Bucket</text>
+  <text x="770" y="320" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="11">Member 3 • Lazy Refill</text>
+  <text x="770" y="337" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="11">O(1) Time • O(1) Space/client</text>
+</svg>
