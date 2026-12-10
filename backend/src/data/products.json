@@ -1,0 +1,74 @@
+[
+  {
+    "id": "prod-101",
+    "name": "VoltPro Wireless Noise-Canceling Headphones",
+    "category": "Audio",
+    "originalPrice": 12999,
+    "flashPrice": 4999,
+    "discountPercent": 62,
+    "stockAvailable": 18,
+    "badge": "Lightning Deal",
+    "image": "/products/headphones.svg",
+    "description": "40-hour battery life, adaptive ANC, and low-latency flash-sale edition."
+  },
+  {
+    "id": "prod-102",
+    "name": "ApexChrono Titanium Smartwatch",
+    "category": "Wearables",
+    "originalPrice": 15999,
+    "flashPrice": 6499,
+    "discountPercent": 59,
+    "stockAvailable": 12,
+    "badge": "Limited Drop",
+    "image": "/products/smartwatch.svg",
+    "description": "AMOLED sapphire display, dual-band GPS, and 14-day battery reserve."
+  },
+  {
+    "id": "prod-103",
+    "name": "Kinetix 75% Mechanical Gaming Keyboard",
+    "category": "Peripherals",
+    "originalPrice": 7999,
+    "flashPrice": 3299,
+    "discountPercent": 59,
+    "stockAvailable": 25,
+    "badge": "Hot Deal",
+    "image": "/products/keyboard.svg",
+    "description": "Hot-swappable tactile switches, aluminum frame, and gasket mount."
+  },
+  {
+    "id": "prod-104",
+    "name": "HyperDrive 2TB NVMe Portable SSD",
+    "category": "Storage",
+    "originalPrice": 14499,
+    "flashPrice": 5999,
+    "discountPercent": 59,
+    "stockAvailable": 9,
+    "badge": "Low Stock",
+    "image": "/products/ssd.svg",
+    "description": "2000 MB/s USB 3.2 Gen 2x2 transfer speed in a rugged pocket chassis."
+  },
+  {
+    "id": "prod-105",
+    "name": "AeroCast 4K Streaming Action Camera",
+    "category": "Cameras",
+    "originalPrice": 18999,
+    "flashPrice": 7999,
+    "discountPercent": 58,
+    "stockAvailable": 15,
+    "badge": "Flash Special",
+    "image": "/products/camera.svg",
+    "description": "4K60 stabilization, waterproof housing, and dual-screen vlog framing."
+  },
+  {
+    "id": "prod-106",
+    "name": "GaNCharge 100W 4-Port Fast Charger",
+    "category": "Accessories",
+    "originalPrice": 4499,
+    "flashPrice": 1799,
+    "discountPercent": 60,
+    "stockAvailable": 34,
+    "badge": "Doorbuster",
+    "image": "/products/charger.svg",
+    "description": "Compact Gallium Nitride power brick supporting dual-laptop PD 3.0."
+  }
+]
