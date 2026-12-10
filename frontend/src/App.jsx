@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import Navbar from './components/Navbar';
+import Footer from './components/Footer';
 import HomePage from './pages/HomePage';
 import ProductsPage from './pages/ProductsPage';
 import SimulatorPage from './pages/SimulatorPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import FixedWindowPage from './pages/FixedWindowPage';
 import SlidingWindowPage from './pages/SlidingWindowPage';
+import TokenBucketPage from './pages/TokenBucketPage';
 import LogsPage from './pages/LogsPage';
 import ComparisonPage from './pages/ComparisonPage';
+import { AlertCircleIcon } from './components/Icons';
 import {
   extractApiError,
   fetchConfig,
@@ -20,6 +24,7 @@ export default function App() {
   const [products, setProducts] = useState([]);
   const [activeConfig, setActiveConfig] = useState(null);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [databaseInfo, setDatabaseInfo] = useState(null);
   const [clientId, setClientId] = useState('shopper-1');
   const [buyingProductId, setBuyingProductId] = useState(null);
   const [lastPurchaseResult, setLastPurchaseResult] = useState(null);
@@ -27,17 +32,19 @@ export default function App() {
 
   async function refreshCoreData() {
     try {
-      const [, productList, config] = await Promise.all([
+      const [health, productList, config] = await Promise.all([
         fetchHealth(),
         fetchProducts(),
         fetchConfig(),
       ]);
       setBackendOnline(true);
+      setDatabaseInfo(health.database || null);
       setProducts(productList);
       setActiveConfig(config);
       setErrorBanner('');
     } catch (err) {
       setBackendOnline(false);
+      setDatabaseInfo(null);
       setErrorBanner(extractApiError(err).message);
     }
   }
@@ -75,20 +82,28 @@ export default function App() {
         activePage={activePage}
         onNavigate={setActivePage}
         backendOnline={backendOnline}
+        databaseInfo={databaseInfo}
         activeConfig={activeConfig}
       />
 
       <main className="main-content">
+        {errorBanner && (
+          <div className="alert alert-danger" role="alert">
+            <AlertCircleIcon size={18} />
+            <span>{errorBanner}</span>
+          </div>
+        )}
+
         {activePage === 'home' && (
           <HomePage
             products={products}
             clientId={clientId}
             onClientIdChange={setClientId}
             activeConfig={activeConfig}
+            databaseInfo={databaseInfo}
             onBuyNow={handleBuyNow}
             buyingProductId={buyingProductId}
             lastPurchaseResult={lastPurchaseResult}
-            errorBanner={errorBanner}
             onNavigate={setActivePage}
           />
         )}
@@ -109,24 +124,71 @@ export default function App() {
             products={products}
             activeConfig={activeConfig}
             onDataChanged={refreshCoreData}
+            activePage={activePage}
+            onNavigate={setActivePage}
           />
         )}
 
-        {activePage === 'admin' && <AdminDashboardPage onDataChanged={refreshCoreData} />}
-
-        {activePage === 'sliding-window' && (
-          <SlidingWindowPage defaultClientId={clientId} onDataChanged={refreshCoreData} />
+        {activePage === 'admin' && (
+          <AdminDashboardPage
+            onDataChanged={refreshCoreData}
+            activePage={activePage}
+            onNavigate={setActivePage}
+          />
         )}
 
-        {activePage === 'logs' && <LogsPage />}
+        {activePage === 'fixed-window' && (
+          <FixedWindowPage
+            defaultClientId={clientId}
+            activeConfig={activeConfig}
+            onDataChanged={refreshCoreData}
+            activePage={activePage}
+            onNavigate={setActivePage}
+          />
+        )}
 
-        {activePage === 'comparison' && <ComparisonPage />}
+        {activePage === 'sliding-window' && (
+          <SlidingWindowPage
+            defaultClientId={clientId}
+            activeConfig={activeConfig}
+            onDataChanged={refreshCoreData}
+            activePage={activePage}
+            onNavigate={setActivePage}
+          />
+        )}
+
+        {activePage === 'token-bucket' && (
+          <TokenBucketPage
+            defaultClientId={clientId}
+            activeConfig={activeConfig}
+            onDataChanged={refreshCoreData}
+            activePage={activePage}
+            onNavigate={setActivePage}
+          />
+        )}
+
+        {activePage === 'logs' && (
+          <LogsPage
+            activeConfig={activeConfig}
+            activePage={activePage}
+            onNavigate={setActivePage}
+          />
+        )}
+
+        {activePage === 'comparison' && (
+          <ComparisonPage
+            activeConfig={activeConfig}
+            activePage={activePage}
+            onNavigate={setActivePage}
+          />
+        )}
       </main>
 
-      <footer className="footer">
-        FlashShield — SNIST Y24 Phase-2 ApiRateManager • Fixed Window, Sliding Window &amp; Token
-        Bucket Rate Limiting
-      </footer>
+      <Footer
+        onNavigate={setActivePage}
+        backendOnline={backendOnline}
+        databaseInfo={databaseInfo}
+      />
     </div>
   );
 }

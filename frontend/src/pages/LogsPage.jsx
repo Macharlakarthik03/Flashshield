@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
+import AdminLayout from '../components/AdminLayout';
+import {
+  AlertCircleIcon,
+  CheckCircleIcon,
+  RefreshIcon,
+  SearchIcon,
+} from '../components/Icons';
 import { extractApiError, fetchLogs } from '../services/api';
 
-export default function LogsPage() {
+export default function LogsPage({ activeConfig, activePage, onNavigate }) {
   const [logs, setLogs] = useState([]);
   const [total, setTotal] = useState(0);
   const [decision, setDecision] = useState('ALL');
@@ -36,42 +43,53 @@ export default function LogsPage() {
   }
 
   return (
-    <div>
-      <div className="panel">
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
-          }}
-        >
-          <div>
-            <h2 style={{ marginBottom: '0.25rem' }}>Request Audit Logs</h2>
-            <p style={{ margin: 0, color: 'var(--muted)' }}>
-              Showing {total} recorded backend API rate-limit evaluations.
-            </p>
-          </div>
-          <button type="button" className="btn btn-secondary" onClick={() => loadLogs()}>
-            Refresh Logs
-          </button>
+    <AdminLayout
+      activePage={activePage}
+      onNavigate={onNavigate}
+      activeAlgorithm={activeConfig?.algorithm}
+    >
+      <div className="section-heading" style={{ marginTop: 0 }}>
+        <div>
+          <h2>Request Audit Logs</h2>
+          <p>Showing {total} recorded backend evaluations persisted from live traffic.</p>
         </div>
+        <button type="button" className="btn btn-secondary" onClick={() => loadLogs()}>
+          <RefreshIcon size={15} />
+          <span>Refresh Logs</span>
+        </button>
+      </div>
 
-        <form onSubmit={handleSearchSubmit} className="form-grid" style={{ marginTop: '1rem' }}>
+      <div className="panel">
+        <form onSubmit={handleSearchSubmit} className="form-grid">
           <div className="field">
             <label htmlFor="log-search">Search Request / Client / Product</label>
-            <input
-              id="log-search"
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="REQ-00001, shopper-1, prod-101..."
-            />
+            <div style={{ position: 'relative' }}>
+              <input
+                id="log-search"
+                type="text"
+                className="input"
+                style={{ width: '100%', paddingLeft: '2.15rem' }}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="REQ-00001, shopper-1..."
+              />
+              <span
+                style={{
+                  position: 'absolute',
+                  left: '0.68rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--muted)',
+                  display: 'inline-flex',
+                }}
+              >
+                <SearchIcon size={15} />
+              </span>
+            </div>
           </div>
 
           <div className="field">
-            <label htmlFor="log-decision">Decision Filter</label>
+            <label htmlFor="log-decision">Decision</label>
             <select
               id="log-decision"
               value={decision}
@@ -84,7 +102,7 @@ export default function LogsPage() {
           </div>
 
           <div className="field">
-            <label htmlFor="log-algo">Algorithm Filter</label>
+            <label htmlFor="log-algo">Algorithm</label>
             <select
               id="log-algo"
               value={algorithm}
@@ -102,35 +120,40 @@ export default function LogsPage() {
             <select id="log-sort" value={sort} onChange={(e) => setSort(e.target.value)}>
               <option value="newest">Newest First</option>
               <option value="oldest">Oldest First</option>
-              <option value="slowest">Highest Response Time</option>
+              <option value="slowest">Highest Latency</option>
             </select>
           </div>
 
           <div className="field" style={{ justifyContent: 'flex-end' }}>
             <button type="submit" className="btn btn-primary">
-              Apply Search
+              Apply Filter
             </button>
           </div>
         </form>
       </div>
 
-      {errorMsg && <div className="alert alert-danger">{errorMsg}</div>}
+      {errorMsg && (
+        <div className="alert alert-danger" role="alert">
+          <AlertCircleIcon size={18} />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
-      <div className="panel">
+      <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
         {loading && logs.length === 0 ? (
-          <p>Loading request logs...</p>
+          <div style={{ padding: '1.5rem', color: 'var(--muted)' }}>Loading request logs...</div>
         ) : logs.length === 0 ? (
-          <p style={{ color: 'var(--muted)', margin: 0 }}>
-            No matching request logs yet. Submit a Buy Now click or run the Simulator.
-          </p>
+          <div style={{ padding: '1.75rem', color: 'var(--muted)', textAlign: 'center' }}>
+            No matching request logs found. Trigger Buy Now on the Storefront or run the Simulator.
+          </div>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" style={{ border: 'none', borderRadius: 0 }}>
             <table>
               <thead>
                 <tr>
                   <th>Request ID</th>
                   <th>Client ID</th>
-                  <th>Product ID</th>
+                  <th>Product</th>
                   <th>Algorithm</th>
                   <th>Timestamp</th>
                   <th>Decision</th>
@@ -141,26 +164,34 @@ export default function LogsPage() {
               <tbody>
                 {logs.map((log) => (
                   <tr key={log.requestId}>
-                    <td>
-                      <code>{log.requestId}</code>
-                    </td>
-                    <td>
-                      <code>{log.clientId}</code>
-                    </td>
-                    <td>
-                      <code>{log.productId}</code>
+                    <td className="mono">{log.requestId}</td>
+                    <td className="mono">{log.clientId}</td>
+                    <td className="wrap">
+                      <span style={{ fontWeight: 500 }}>{log.productName || log.productId}</span>
+                      <div className="mono" style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>
+                        {log.productId}
+                      </div>
                     </td>
                     <td>
                       <span className="badge badge-algo">{log.algorithm}</span>
                     </td>
-                    <td>{new Date(log.timestamp).toLocaleTimeString()}</td>
+                    <td className="mono">{new Date(log.timestamp).toLocaleTimeString()}</td>
                     <td>
-                      <span className={`badge ${log.decision === 'ALLOW' ? 'badge-allow' : 'badge-block'}`}>
-                        {log.decision}
+                      <span
+                        className={`badge ${
+                          log.decision === 'ALLOW' ? 'badge-allow' : 'badge-block'
+                        }`}
+                      >
+                        {log.decision === 'ALLOW' ? (
+                          <CheckCircleIcon size={12} />
+                        ) : (
+                          <AlertCircleIcon size={12} />
+                        )}
+                        <span>{log.decision}</span>
                       </span>
                     </td>
-                    <td>{log.httpStatus}</td>
-                    <td>{log.responseTimeMs} ms</td>
+                    <td className="mono">{log.httpStatus}</td>
+                    <td className="mono">{log.responseTimeMs} ms</td>
                   </tr>
                 ))}
               </tbody>
@@ -168,6 +199,6 @@ export default function LogsPage() {
           </div>
         )}
       </div>
-    </div>
+    </AdminLayout>
   );
 }
