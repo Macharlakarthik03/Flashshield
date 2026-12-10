@@ -1,0 +1,20 @@
+{
+  "name": "flashshield-backend",
+  "version": "1.0.0",
+  "description": "FlashShield - E-Commerce Flash Sale Protection System Backend and Rate Limiting Algorithms (SNIST Y24 Phase-2 ApiRateManager)",
+  "main": "src/server.js",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:algorithms": "node --test tests/algorithms.test.js",
+    "start": "node src/server.js"
+  },
+  "keywords": [
+    "rate-limiter",
+    "fixed-window",
+    "sliding-window",
+    "token-bucket",
+    "flash-sale",
+    "express"
+  ],
+  "license": "MIT"
+}
