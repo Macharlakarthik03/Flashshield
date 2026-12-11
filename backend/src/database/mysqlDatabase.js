@@ -132,6 +132,10 @@ class MysqlDatabase {
       password: this.env.DB_PASSWORD || '',
       database: (this.env.DB_NAME || '').trim(),
     };
+    // Opt-in for MySQL 8+/9 caching_sha2_password over a trusted private network (e.g. Railway).
+    if (String(this.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL || '').toLowerCase() === 'true') {
+      config.allowPublicKeyRetrieval = true;
+    }
     const settingNames = {
       user: 'DB_USER',
       password: 'DB_PASSWORD',
