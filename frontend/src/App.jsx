@@ -23,7 +23,7 @@ export default function App() {
   const [activePage, setActivePage] = useState('home');
   const [products, setProducts] = useState([]);
   const [activeConfig, setActiveConfig] = useState(null);
-  const [backendOnline, setBackendOnline] = useState(false);
+  const [backendOnline, setBackendOnline] = useState(null); // null = first check still in flight
   const [databaseInfo, setDatabaseInfo] = useState(null);
   const [clientId, setClientId] = useState('shopper-1');
   const [buyingProductId, setBuyingProductId] = useState(null);
