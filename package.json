@@ -5,6 +5,7 @@
   "description": "FlashShield - E-Commerce Flash Sale Protection System (SNIST Y24 Phase-2 ApiRateManager)",
   "scripts": {
     "test:backend": "npm --prefix backend test",
+    "test:mysql": "npm --prefix backend run test:mysql",
     "benchmark": "node benchmarks/benchmark.js",
     "start:backend": "npm --prefix backend start",
     "start:frontend": "npm --prefix frontend run dev",

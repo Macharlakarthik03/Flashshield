@@ -8,24 +8,45 @@ const {
   createRateLimiter,
 } = require('../src/algorithms');
 
-function runSequence(limiter, timestampsSec, clientId = 'client-1') {
-  return timestampsSec.map((sec) => limiter.allowRequest(clientId, sec * 1000).decision);
+function createVirtualClock(initialMs = 0) {
+  let timestampMs = initialMs;
+  return {
+    now: () => timestampMs,
+    setSeconds: (seconds) => {
+      timestampMs = seconds * 1000;
+    },
+    setMilliseconds: (milliseconds) => {
+      timestampMs = milliseconds;
+    },
+  };
+}
+
+function runSequenceWithVirtualClock(limiter, timestampsSec, clock, clientId = 'client-1') {
+  return timestampsSec.map((sec) => {
+    clock.setSeconds(sec);
+    return limiter.allowRequest(clientId);
+  });
 }
 
 test('SNIST Example 1: Fixed Window Counter [0, 1, 2, 3, 6, 7] with limit=3, window=5s', () => {
-  const fw = new FixedWindowCounter({ limit: 3, windowMs: 5000 });
-  const decisions = runSequence(fw, [0, 1, 2, 3, 6, 7]);
+  const clock = createVirtualClock();
+  const fw = new FixedWindowCounter({ limit: 3, windowMs: 5000, now: clock.now });
+  const decisions = runSequenceWithVirtualClock(fw, [0, 1, 2, 3, 6, 7], clock)
+    .map((result) => result.decision);
   assert.deepEqual(decisions, ['ALLOW', 'ALLOW', 'ALLOW', 'BLOCK', 'ALLOW', 'ALLOW']);
 });
 
 test('SNIST Example 2 (Boundary Flaw): Fixed Window allows 4 vs Sliding Window blocks at t=6', () => {
-  const fw = new FixedWindowCounter({ limit: 3, windowMs: 5000 });
-  const sw = new SlidingWindowCounter({ limit: 3, windowMs: 5000 });
+  const fixedClock = createVirtualClock();
+  const slidingClock = createVirtualClock();
+  const fw = new FixedWindowCounter({ limit: 3, windowMs: 5000, now: fixedClock.now });
+  const sw = new SlidingWindowCounter({ limit: 3, windowMs: 5000, now: slidingClock.now });
 
-  const fwDecisions = runSequence(fw, [3, 4, 5, 6]);
+  const fwDecisions = runSequenceWithVirtualClock(fw, [3, 4, 5, 6], fixedClock)
+    .map((result) => result.decision);
   assert.deepEqual(fwDecisions, ['ALLOW', 'ALLOW', 'ALLOW', 'ALLOW']);
 
-  const swResults = [3, 4, 5, 6].map((sec) => sw.allowRequest('client-1', sec * 1000));
+  const swResults = runSequenceWithVirtualClock(sw, [3, 4, 5, 6], slidingClock);
   const swDecisions = swResults.map((r) => r.decision);
   assert.deepEqual(swDecisions, ['ALLOW', 'ALLOW', 'ALLOW', 'BLOCK']);
   // Verify exact weighted calculation at t=6s: prev=2, elapsed=1s, window=5s -> 2*(1-1/5)+1 = 2.6
@@ -35,12 +56,15 @@ test('SNIST Example 2 (Boundary Flaw): Fixed Window allows 4 vs Sliding Window b
 });
 
 test('SNIST Exercise: Limit 4 per 10s on [8, 9, 10, 11, 18, 19] Fixed vs Sliding Window', () => {
-  const fw = new FixedWindowCounter({ limit: 4, windowMs: 10000 });
-  const sw = new SlidingWindowCounter({ limit: 4, windowMs: 10000 });
+  const fixedClock = createVirtualClock();
+  const slidingClock = createVirtualClock();
+  const fw = new FixedWindowCounter({ limit: 4, windowMs: 10000, now: fixedClock.now });
+  const sw = new SlidingWindowCounter({ limit: 4, windowMs: 10000, now: slidingClock.now });
 
   const timestamps = [8, 9, 10, 11, 18, 19];
-  const fwDecisions = runSequence(fw, timestamps);
-  const swResults = timestamps.map((sec) => sw.allowRequest('client-1', sec * 1000));
+  const fwDecisions = runSequenceWithVirtualClock(fw, timestamps, fixedClock)
+    .map((result) => result.decision);
+  const swResults = runSequenceWithVirtualClock(sw, timestamps, slidingClock);
   const swDecisions = swResults.map((r) => r.decision);
 
   assert.deepEqual(fwDecisions, ['ALLOW', 'ALLOW', 'ALLOW', 'ALLOW', 'ALLOW', 'ALLOW']);
@@ -115,32 +139,38 @@ test('Sliding Window Counter: different window durations and same-timestamp requ
 });
 
 test('Token Bucket: lazy refill, capacity cap, consumption, and blocking', () => {
-  const tb = new TokenBucket({ capacity: 4, refillRatePerSec: 2 });
+  const clock = createVirtualClock();
+  const tb = new TokenBucket({ capacity: 4, refillRatePerSec: 2, now: clock.now });
 
   // Starts full at capacity=4; 4 rapid requests at t=0 consume all 4 tokens
   for (let i = 0; i < 4; i += 1) {
-    const r = tb.allowRequest('c1', 0);
+    clock.setMilliseconds(0);
+    const r = tb.allowRequest('c1');
     assert.equal(r.allowed, true);
     assert.equal(r.details.tokensAvailable, 3 - i);
   }
 
   // 5th request at t=0 is blocked
-  const blocked = tb.allowRequest('c1', 0);
+  clock.setMilliseconds(0);
+  const blocked = tb.allowRequest('c1');
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.retryAfterMs, 500);
 
   // After 250ms -> 0.5 tokens refilled (still < 1 -> BLOCK)
-  const partial = tb.allowRequest('c1', 250);
+  clock.setMilliseconds(250);
+  const partial = tb.allowRequest('c1');
   assert.equal(partial.allowed, false);
   assert.equal(partial.details.tokensAvailable, 0.5);
 
   // After another 250ms (t=500ms) -> 1.0 token available -> ALLOW
-  const refilled = tb.allowRequest('c1', 500);
+  clock.setMilliseconds(500);
+  const refilled = tb.allowRequest('c1');
   assert.equal(refilled.allowed, true);
   assert.equal(refilled.details.tokensAvailable, 0);
 
   // Long idle (t=60000ms) must cap at capacity=4, never exceed
-  const capped = tb.allowRequest('c1', 60000);
+  clock.setMilliseconds(60000);
+  const capped = tb.allowRequest('c1');
   assert.equal(capped.allowed, true);
   assert.equal(capped.details.tokensAvailable, 3);
 });
@@ -171,6 +201,45 @@ test('Virtual clock injection works deterministically without explicit timestamp
 
   fakeTime = 12500; // 2 windows later
   assert.equal(sw.allowRequest('vc-client').allowed, true);
+});
+
+test('all limiter state snapshots restore equivalent decisions', () => {
+  const cases = [
+    {
+      limiter: new FixedWindowCounter({ limit: 2, windowMs: 1000 }),
+      restored: () => new FixedWindowCounter({ limit: 2, windowMs: 1000 }),
+      times: [500, 600],
+    },
+    {
+      limiter: new SlidingWindowCounter({ limit: 2, windowMs: 2000 }),
+      restored: () => new SlidingWindowCounter({ limit: 2, windowMs: 2000 }),
+      times: [500, 500, 2000],
+    },
+    {
+      limiter: new TokenBucket({ capacity: 2, refillRatePerSec: 1 }),
+      restored: () => new TokenBucket({ capacity: 2, refillRatePerSec: 1 }),
+      times: [0, 1000],
+    },
+  ];
+
+  for (const { limiter, restored: createRestored, times } of cases) {
+    for (const timestampMs of times.slice(0, -1)) {
+      limiter.allowRequest('restore-client', timestampMs);
+    }
+    const snapshot = limiter.serializeClientState('restore-client');
+    const restored = createRestored();
+    restored.restoreClientState('restore-client', snapshot);
+    assert.deepEqual(
+      restored.allowRequest('restore-client', times[times.length - 1]),
+      limiter.allowRequest('restore-client', times[times.length - 1])
+    );
+  }
+
+  const fixedWindow = new FixedWindowCounter({ limit: 2, windowMs: 1000 });
+  assert.throws(
+    () => fixedWindow.restoreClientState('restore-client', { windowId: 0, count: 3 }),
+    RangeError
+  );
 });
 
 test('Concurrent requests at same millisecond never exceed configured limit', async () => {

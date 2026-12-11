@@ -122,6 +122,30 @@ class FixedWindowCounter {
     };
   }
 
+  serializeClientState(clientId) {
+    assertClientId(clientId);
+    const state = this.clients.get(clientId);
+    return state ? { windowId: state.windowId, count: state.count } : null;
+  }
+
+  restoreClientState(clientId, snapshot) {
+    assertClientId(clientId);
+    if (snapshot === null || snapshot === undefined) {
+      this.clients.delete(clientId);
+      return;
+    }
+    if (
+      !Number.isSafeInteger(snapshot.windowId) ||
+      snapshot.windowId < 0 ||
+      !Number.isInteger(snapshot.count) ||
+      snapshot.count < 0 ||
+      snapshot.count > this.limit
+    ) {
+      throw new RangeError('Fixed Window persisted state is invalid for this limiter configuration');
+    }
+    this.clients.set(clientId, { windowId: snapshot.windowId, count: snapshot.count });
+  }
+
   reset(clientId) {
     if (clientId !== undefined) {
       this.clients.delete(clientId);

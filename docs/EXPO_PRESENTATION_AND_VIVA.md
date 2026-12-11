@@ -9,7 +9,7 @@
 ### 0:00–1:00 — STAR Pitch (Member 1)
 - **Situation:** During an e-commerce flash sale, thousands of purchase requests hit the checkout endpoint within seconds, overloading backend services and letting automated scripts monopolize limited-time inventory.
 - **Task:** Build *FlashShield* (`ApiRateManager`), a rate-limiting protection layer that classifies every incoming purchase request as `ALLOW` (HTTP `200`) or `BLOCK` (HTTP `429`), compares a naive baseline against improved algorithms, and proves the improvement with real measurements.
-- **Action:** We implemented three `O(1)` rate-limiting algorithms in Node.js (Fixed Window Counter, Sliding Window Counter, Token Bucket), wrapped them in an Express REST API with concurrency protection, built a 7-page React + Vite + Axios frontend, and benchmarked all three against identical boundary-clustered traffic.
+- **Action:** We implemented three `O(1)` rate-limiting algorithms in Node.js (Fixed Window Counter, Sliding Window Counter, Token Bucket), wrapped them in an Express REST API with concurrency protection, built a 9-page React + Vite + Axios frontend, and benchmarked all three against identical boundary-clustered traffic.
 - **Result:** Under a 100-request boundary burst (limit = `10` per `10s`), the naive Fixed Window Counter admitted **`20` requests (`10` excess, 2× the limit)**, whereas Sliding Window Counter and Token Bucket each admitted **`10` requests (`0` excess)** while executing in roughly **~1 microsecond per request**.
 
 ### 1:00–4:00 — Live Demonstration (Member 2)
@@ -27,9 +27,9 @@
 ### 6:00–8:00 — Real Benchmark Analysis (Member 3)
 Open the **Algorithm Comparison** page (backed by `benchmarks/results/benchmark-results.json`):
 - **Workload 1 (100 requests clustered in 990ms across the 10s boundary, limit = 10):**
-  - Fixed Window: `20` allowed, `80` blocked (**`10` excess**), `0.241 us/req`
-  - Sliding Window: `10` allowed, `90` blocked (**`0` excess**), `1.1909 us/req`
-  - Token Bucket: `10` allowed, `90` blocked (**`0` excess**), `0.91 us/req`
+  - Fixed Window: `20` allowed, `80` blocked (**`10` excess**), `0.0586 us/req`
+  - Sliding Window: `10` allowed, `90` blocked (**`0` excess**), `0.6513 us/req`
+  - Token Bucket: `10` allowed, `90` blocked (**`0` excess**), `0.4689 us/req`
 - **Trade-off highlighted (Workload 2: 200 requests over 40s):**
   - Fixed Window admitted `40`, Sliding Window admitted `37` (slightly stricter across window transitions due to weighted carryover), and Token Bucket admitted `49` (initial full bucket of 10 + 1 token/sec over 39.8s).
 
@@ -54,14 +54,36 @@ Open the **Algorithm Comparison** page (backed by `benchmarks/results/benchmark-
 ### Q1: Why does Fixed Window Counter allow a 2× burst at window boundaries?
 Because the counter resets strictly when the window ID (`Math.floor(timestamp / windowMs)`) increments. If the limit is `N` per `10s`, a client can send `N` requests at `t = 9.9s` (Window 0) and `N` more requests at `t = 10.0s` (Window 1). Both windows individually observe `<= N` requests, yet `2N` requests are admitted inside a `0.1s` span—twice the intended rate.
 
-### Q2: How does Token Bucket calculate refills without a continuous background timer?
-Using **lazy refill on request arrival**. Each client stores only `{ tokens, lastRefillMs }`. When a request arrives at `ts`, the algorithm computes `elapsedMs = max(0, ts - lastRefillMs)`, adds `(elapsedMs / 1000) * refillRatePerSec`, and clamps at `capacity` (`min(capacity, tokens + refilled)`). This achieves `O(1)` time and `O(1)` space with zero `setInterval` timers or idle CPU overhead.
+### Q2: How does Sliding Window Counter reduce boundary bursts?
+It stores counts for the previous and current fixed windows and weights the previous count by its remaining overlap: `previousCount × (1 − elapsed/windowDuration) + currentCount`. It admits the request only if the weighted estimate plus one is within the limit. The estimate decays smoothly instead of resetting abruptly.
 
-### Q3: What can go wrong when two requests from the same client arrive at the same millisecond, and how can it be prevented?
+### Q3: How does Token Bucket calculate refills without a continuous background timer?
+Using **lazy refill on request arrival**. Each client stores `{ tokens, lastRefillMs }`. On arrival it calculates `elapsedMs × refillRatePerSec / 1000`, caps tokens at `capacity`, and consumes one token if available. This is `O(1)` without background timers.
+
+### Q4: What can go wrong when two requests from the same client arrive at the same millisecond, and how can it be prevented?
 If two concurrent requests read the client's state before either updates it (check-then-act race condition), both see `count = limit - 1` (or `tokens = 1`) and both are admitted, exceeding the configured limit.
 - **How FlashShield prevents it:**
   1. Each limiter's core `allowRequest()` executes read-check-update synchronously without yielding (`await`) inside the Node.js event loop.
   2. For async pipelines (`allowRequestAsync()`), `ClientMutex` (`backend/src/algorithms/validation.js`) serializes operations per `clientId` via a promise chain so concurrent requests for the same client execute strictly one after another, while different clients still run without blocking each other.
+   3. This mutex is process-local; multiple backend instances require shared atomic state such as Redis.
+
+### Q5: What is the time and space complexity?
+Each request uses amortized `O(1)` JavaScript `Map` lookup/update and a fixed number of arithmetic operations, so it is `O(1)` time and `O(1)` state per tracked client. Total memory is `O(C)` for `C` distinct clients retained by the process.
+
+### Q6: Why were these three algorithms selected?
+Fixed Window is the simple baseline and exposes the boundary flaw; Sliding Window demonstrates weighted smoothing; Token Bucket models a configurable burst allowance with gradual refill.
+
+### Q7: How was benchmarking conducted?
+The same deterministic 100-request dataset is used for all algorithms: 50 requests before and 50 after a 10-second boundary, all within a 990ms span. Allowed/blocked counts come from a single deterministic pass; CPU time is separately measured with `process.hrtime.bigint()` over repeated in-process passes. It excludes HTTP, MySQL, and React overhead.
+
+### Q8: What do HTTP 200 and HTTP 429 mean?
+`200` means the request was allowed for processing. `429` means the rate limit blocked it; the response includes retry guidance.
+
+### Q9: How does the frontend communicate with the backend?
+React pages call a shared Axios client. Vite proxies `/api` requests to Express on port 5000; Express runs the limiter and stores request logs and accepted purchases in MySQL.
+
+### Q10: Which project pages can be demonstrated?
+The nine views are Home / Shopping, Products, Request Simulator, Admin Dashboard, Fixed Window, Sliding Window, Token Bucket, Request Logs, and Algorithm Comparison.
 
 ---
 

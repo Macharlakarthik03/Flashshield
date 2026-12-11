@@ -189,6 +189,43 @@ class SlidingWindowCounter {
     return states;
   }
 
+  serializeClientState(clientId) {
+    assertClientId(clientId);
+    const state = this.clients.get(clientId);
+    return state
+      ? {
+          windowId: state.windowId,
+          previousCount: state.previousCount,
+          currentCount: state.currentCount,
+        }
+      : null;
+  }
+
+  restoreClientState(clientId, snapshot) {
+    assertClientId(clientId);
+    if (snapshot === null || snapshot === undefined) {
+      this.clients.delete(clientId);
+      return;
+    }
+    if (
+      !Number.isSafeInteger(snapshot.windowId) ||
+      snapshot.windowId < 0 ||
+      !Number.isInteger(snapshot.previousCount) ||
+      snapshot.previousCount < 0 ||
+      snapshot.previousCount > this.limit ||
+      !Number.isInteger(snapshot.currentCount) ||
+      snapshot.currentCount < 0 ||
+      snapshot.currentCount > this.limit
+    ) {
+      throw new RangeError('Sliding Window persisted state is invalid for this limiter configuration');
+    }
+    this.clients.set(clientId, {
+      windowId: snapshot.windowId,
+      previousCount: snapshot.previousCount,
+      currentCount: snapshot.currentCount,
+    });
+  }
+
   reset(clientId) {
     if (clientId !== undefined) {
       this.clients.delete(clientId);

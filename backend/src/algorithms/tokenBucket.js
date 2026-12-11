@@ -151,6 +151,35 @@ class TokenBucket {
     };
   }
 
+  serializeClientState(clientId) {
+    assertClientId(clientId);
+    const state = this.clients.get(clientId);
+    return state ? { tokens: state.tokens, lastRefillMs: state.lastRefillMs } : null;
+  }
+
+  restoreClientState(clientId, snapshot) {
+    assertClientId(clientId);
+    if (snapshot === null || snapshot === undefined) {
+      this.clients.delete(clientId);
+      return;
+    }
+    if (
+      typeof snapshot.tokens !== 'number' ||
+      !Number.isFinite(snapshot.tokens) ||
+      snapshot.tokens < 0 ||
+      snapshot.tokens > this.capacity ||
+      typeof snapshot.lastRefillMs !== 'number' ||
+      !Number.isFinite(snapshot.lastRefillMs) ||
+      snapshot.lastRefillMs < 0
+    ) {
+      throw new RangeError('Token Bucket persisted state is invalid for this limiter configuration');
+    }
+    this.clients.set(clientId, {
+      tokens: snapshot.tokens,
+      lastRefillMs: snapshot.lastRefillMs,
+    });
+  }
+
   reset(clientId) {
     if (clientId !== undefined) {
       this.clients.delete(clientId);

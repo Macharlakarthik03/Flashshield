@@ -1,6 +1,39 @@
+# Dependencies
 node_modules/
+
+# Build and test output
 dist/
+build/
+coverage/
+
+# Environment variables and credentials
 .env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Logs and temporary files
 *.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.temp
+*.swp
+*.bak
+*~
+
+# Local database files and dumps
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+
+# OS metadata
 .DS_Store
 Thumbs.db

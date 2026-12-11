@@ -1,4 +1,4 @@
-const { ValidationError } = require('../services/rateLimitService');
+const { ValidationError, ConflictError } = require('../services/rateLimitService');
 
 function notFoundHandler(req, res) {
   res.status(404).json({
@@ -18,6 +18,20 @@ function errorHandler(err, req, res, next) {
   if (err instanceof ValidationError || err.name === 'TypeError' || err.name === 'RangeError') {
     return res.status(400).json({
       error: 'Bad Request',
+      message: err.message,
+    });
+  }
+
+  if (err instanceof ConflictError || err.statusCode === 409) {
+    return res.status(409).json({
+      error: 'Conflict',
+      message: err.message,
+    });
+  }
+
+  if (err.statusCode === 503) {
+    return res.status(503).json({
+      error: 'Service Unavailable',
       message: err.message,
     });
   }

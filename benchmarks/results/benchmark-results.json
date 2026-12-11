@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T18:13:42.858Z",
+  "generatedAt": "2026-12-11T05:36:46.383Z",
   "nodeVersion": "v24.18.0",
   "platform": "win32-x64",
   "configuration": {
@@ -39,9 +39,9 @@
           "excessOverLimit": 10,
           "iterations": 1000,
           "totalOperations": 100000,
-          "totalExecMs": 24.105,
-          "avgExecTimePerRequestUs": 0.241,
-          "throughputReqPerSec": 4148534
+          "totalExecMs": 5.864,
+          "avgExecTimePerRequestUs": 0.0586,
+          "throughputReqPerSec": 17054660
         },
         {
           "algorithm": "sliding-window",
@@ -52,9 +52,9 @@
           "excessOverLimit": 0,
           "iterations": 1000,
           "totalOperations": 100000,
-          "totalExecMs": 119.085,
-          "avgExecTimePerRequestUs": 1.1909,
-          "throughputReqPerSec": 839736
+          "totalExecMs": 65.131,
+          "avgExecTimePerRequestUs": 0.6513,
+          "throughputReqPerSec": 1535374
         },
         {
           "algorithm": "token-bucket",
@@ -65,9 +65,9 @@
           "excessOverLimit": 0,
           "iterations": 1000,
           "totalOperations": 100000,
-          "totalExecMs": 90.996,
-          "avgExecTimePerRequestUs": 0.91,
-          "throughputReqPerSec": 1098949
+          "totalExecMs": 46.886,
+          "avgExecTimePerRequestUs": 0.4689,
+          "throughputReqPerSec": 2132824
         }
       ]
     },
@@ -85,12 +85,12 @@
           "allowed": 40,
           "blocked": 160,
           "configuredLimit": 10,
-          "excessOverLimit": 30,
+          "excessOverLimit": null,
           "iterations": 500,
           "totalOperations": 100000,
-          "totalExecMs": 4.153,
-          "avgExecTimePerRequestUs": 0.0415,
-          "throughputReqPerSec": 24080719
+          "totalExecMs": 1.475,
+          "avgExecTimePerRequestUs": 0.0147,
+          "throughputReqPerSec": 67815001
         },
         {
           "algorithm": "sliding-window",
@@ -98,12 +98,12 @@
           "allowed": 37,
           "blocked": 163,
           "configuredLimit": 10,
-          "excessOverLimit": 27,
+          "excessOverLimit": null,
           "iterations": 500,
           "totalOperations": 100000,
-          "totalExecMs": 129.431,
-          "avgExecTimePerRequestUs": 1.2943,
-          "throughputReqPerSec": 772613
+          "totalExecMs": 60.305,
+          "avgExecTimePerRequestUs": 0.603,
+          "throughputReqPerSec": 1658248
         },
         {
           "algorithm": "token-bucket",
@@ -111,12 +111,12 @@
           "allowed": 49,
           "blocked": 151,
           "configuredLimit": 10,
-          "excessOverLimit": 39,
+          "excessOverLimit": null,
           "iterations": 500,
           "totalOperations": 100000,
-          "totalExecMs": 87.432,
-          "avgExecTimePerRequestUs": 0.8743,
-          "throughputReqPerSec": 1143743
+          "totalExecMs": 45.473,
+          "avgExecTimePerRequestUs": 0.4547,
+          "throughputReqPerSec": 2199112
         }
       ]
     }
@@ -127,20 +127,20 @@
       {
         "algorithm": "fixed-window",
         "clientCount": 10000,
-        "heapDeltaKB": 2295.55,
-        "bytesPerClientEstimate": 235.1
+        "heapDeltaKB": 1349.09,
+        "bytesPerClientEstimate": 138.1
       },
       {
         "algorithm": "sliding-window",
         "clientCount": 10000,
-        "heapDeltaKB": 1535.4,
-        "bytesPerClientEstimate": 157.2
+        "heapDeltaKB": 1513.95,
+        "bytesPerClientEstimate": 155
       },
       {
         "algorithm": "token-bucket",
         "clientCount": 10000,
-        "heapDeltaKB": 1480.2,
-        "bytesPerClientEstimate": 151.6
+        "heapDeltaKB": 1469.02,
+        "bytesPerClientEstimate": 150.4
       }
     ]
   }

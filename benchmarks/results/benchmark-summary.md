@@ -1,6 +1,6 @@
 # FlashShield Benchmark Results
 
-- **Generated At:** 2026-12-10T18:13:42.858Z
+- **Generated At:** 2026-12-11T05:36:46.383Z
 - **Runtime:** Node.js v24.18.0 (win32-x64)
 - **Configuration:** Limit = 10 requests / 10000ms (Token Bucket capacity = 10, refill = 1 tokens/sec)
 
@@ -12,22 +12,29 @@
 
 | Algorithm | Total Requests | Allowed | Blocked | Excess Over Limit | Avg Time / Req | Throughput |
 |---|---:|---:|---:|---:|---:|---:|
-| fixed-window | 100 | 20 | 80 | 10 | 0.241 us | 4,148,534 req/s |
-| sliding-window | 100 | 10 | 90 | 0 | 1.1909 us | 839,736 req/s |
-| token-bucket | 100 | 10 | 90 | 0 | 0.91 us | 1,098,949 req/s |
+| fixed-window | 100 | 20 | 80 | 10 | 0.0586 us | 17,054,660 req/s |
+| sliding-window | 100 | 10 | 90 | 0 | 0.6513 us | 1,535,374 req/s |
+| token-bucket | 100 | 10 | 90 | 0 | 0.4689 us | 2,132,824 req/s |
 
 ## Workload 2: Sustained Traffic (200 requests across 40s / 4 windows)
 
 | Algorithm | Total Requests | Allowed | Blocked | Avg Time / Req | Throughput |
 |---|---:|---:|---:|---:|---:|
-| fixed-window | 200 | 40 | 160 | 0.0415 us | 24,080,719 req/s |
-| sliding-window | 200 | 37 | 163 | 1.2943 us | 772,613 req/s |
-| token-bucket | 200 | 49 | 151 | 0.8743 us | 1,143,743 req/s |
+| fixed-window | 200 | 40 | 160 | 0.0147 us | 67,815,001 req/s |
+| sliding-window | 200 | 37 | 163 | 0.603 us | 1,658,248 req/s |
+| token-bucket | 200 | 49 | 151 | 0.4547 us | 2,199,112 req/s |
 
 ## Memory Footprint (10,000 Active Clients)
 
 | Algorithm | Clients | Heap Delta | Est. Bytes / Client |
 |---|---:|---:|---:|
-| fixed-window | 10,000 | 2295.55 KB | ~235.1 B |
-| sliding-window | 10,000 | 1535.4 KB | ~157.2 B |
-| token-bucket | 10,000 | 1480.2 KB | ~151.6 B |
+| fixed-window | 10,000 | 1349.09 KB | ~138.1 B |
+| sliding-window | 10,000 | 1513.95 KB | ~155 B |
+| token-bucket | 10,000 | 1469.02 KB | ~150.4 B |
+
+## Measurement Notes
+
+- Timestamps above are simulated inputs. Execution time is measured separately with `process.hrtime.bigint()` over repeated in-process algorithm calls; limiter construction is excluded and client state is reset between passes.
+- Throughput excludes HTTP, MySQL, and frontend overhead, so it is not an end-to-end server capacity measurement.
+- Heap delta is a noisy V8 process-level estimate, not the exact retained size of a client entry. This run did not force garbage collection.
+- Excess over limit is reported only when the complete dataset spans less than one configured window; it is not a meaningful single-window metric for the sustained workload.

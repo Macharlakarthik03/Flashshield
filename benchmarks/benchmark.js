@@ -63,12 +63,15 @@ function benchmarkDataset(algorithm, dataset, config, iterations = 1000) {
     else blocked += 1;
   }
 
-  // Real CPU timing across `iterations` repetitions of the dataset
+  // Exclude limiter construction from timing; reset state between identical passes.
+  const timedLimiter = createLimiterForBenchmark(algorithm, config);
   const startNs = process.hrtime.bigint();
   for (let iter = 0; iter < iterations; iter += 1) {
-    const limiter = createLimiterForBenchmark(algorithm, config);
     for (let i = 0; i < dataset.length; i += 1) {
-      limiter.allowRequest('bench-client', dataset[i]);
+      timedLimiter.allowRequest('bench-client', dataset[i]);
+    }
+    if (iter + 1 < iterations) {
+      timedLimiter.reset('bench-client');
     }
   }
   const elapsedNs = process.hrtime.bigint() - startNs;
@@ -77,7 +80,12 @@ function benchmarkDataset(algorithm, dataset, config, iterations = 1000) {
   const avgExecTimePerRequestUs = (totalExecMs * 1000) / totalOperations;
   const throughputReqPerSec = Math.round((totalOperations / totalExecMs) * 1000);
 
-  const excessOverLimit = Math.max(0, allowed - config.limit);
+  const timestampSpanMs = dataset.length > 0
+    ? dataset[dataset.length - 1] - dataset[0]
+    : 0;
+  const excessOverLimit = timestampSpanMs < config.windowMs
+    ? Math.max(0, allowed - config.limit)
+    : null;
 
   return {
     algorithm,
@@ -247,6 +255,13 @@ ${sustainedRows}
 | Algorithm | Clients | Heap Delta | Est. Bytes / Client |
 |---|---:|---:|---:|
 ${memoryRows}
+
+## Measurement Notes
+
+- Timestamps above are simulated inputs. Execution time is measured separately with \`process.hrtime.bigint()\` over repeated in-process algorithm calls; limiter construction is excluded and client state is reset between passes.
+- Throughput excludes HTTP, MySQL, and frontend overhead, so it is not an end-to-end server capacity measurement.
+- Heap delta is a noisy V8 process-level estimate, not the exact retained size of a client entry. This run did not force garbage collection.
+- Excess over limit is reported only when the complete dataset spans less than one configured window; it is not a meaningful single-window metric for the sustained workload.
 `;
 
   const mdPath = path.join(resultsDir, 'benchmark-summary.md');
@@ -264,6 +279,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  benchmarkDataset,
   generateBoundaryClusterDataset,
   generateSustainedDataset,
   runAllBenchmarks,
