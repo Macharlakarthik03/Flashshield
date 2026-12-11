@@ -1,11 +1,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { ALGORITHMS, createRateLimiter } = require('../algorithms');
+const { ClientMutex } = require('../algorithms/validation');
+const MysqlDatabase = require('../database/mysqlDatabase');
+const DatabaseUnavailableError = require('../database/databaseUnavailableError');
 
 const ALLOWED_MESSAGE = 'Your purchase request has been accepted for processing.';
 const BLOCKED_MESSAGE = 'Too many requests! Please try again later.';
 
 const VALID_ALGORITHMS = new Set(Object.values(ALGORITHMS));
+const VALID_SOURCES = new Set(['ALL', 'storefront', 'test', 'independent-test', 'simulator', 'buy-now']);
 
 class ValidationError extends Error {
   constructor(message) {
@@ -15,177 +20,684 @@ class ValidationError extends Error {
   }
 }
 
+class ConflictError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ConflictError';
+    this.statusCode = 409;
+  }
+}
+
+function positiveIntegerParam(value, defaultValue, name, maximum) {
+  if (value === undefined) {
+    return defaultValue;
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maximum) {
+    throw new ValidationError(`${name} must be an integer between 1 and ${maximum}`);
+  }
+  return parsed;
+}
+
+function buildDefaultAlgorithmsMap(baseConfig) {
+  const limit = Number(baseConfig?.limit || 5);
+  const windowMs = Number(baseConfig?.windowMs || 10000);
+  const refillRatePerSec = Number(
+    baseConfig?.refillRatePerSec || Number((limit / (windowMs / 1000)).toFixed(6))
+  );
+  const updatedAt = baseConfig?.updatedAt || new Date().toISOString();
+
+  return {
+    [ALGORITHMS.FIXED_WINDOW]: {
+      limit,
+      windowMs,
+      updatedAt,
+      ...(baseConfig?.algorithms?.[ALGORITHMS.FIXED_WINDOW] || {}),
+    },
+    [ALGORITHMS.SLIDING_WINDOW]: {
+      limit,
+      windowMs,
+      updatedAt,
+      ...(baseConfig?.algorithms?.[ALGORITHMS.SLIDING_WINDOW] || {}),
+    },
+    [ALGORITHMS.TOKEN_BUCKET]: {
+      capacity: limit,
+      refillRatePerSec,
+      windowMs,
+      updatedAt,
+      ...(baseConfig?.algorithms?.[ALGORITHMS.TOKEN_BUCKET] || {}),
+    },
+  };
+}
+
+function normalizeConfig(rawConfig, fallback) {
+  const base = rawConfig || fallback;
+  const algorithm = VALID_ALGORITHMS.has(base.algorithm) ? base.algorithm : ALGORITHMS.SLIDING_WINDOW;
+  const algorithms = buildDefaultAlgorithmsMap(base);
+  const activeAlgoSettings = algorithms[algorithm];
+
+  const limit =
+    algorithm === ALGORITHMS.TOKEN_BUCKET
+      ? Number(base.limit || activeAlgoSettings.capacity || 5)
+      : Number(base.limit || activeAlgoSettings.limit || 5);
+
+  const windowMs = Number(base.windowMs || activeAlgoSettings.windowMs || 10000);
+  const refillRatePerSec =
+    algorithm === ALGORITHMS.TOKEN_BUCKET
+      ? Number(base.refillRatePerSec || activeAlgoSettings.refillRatePerSec || 0.5)
+      : Number(base.refillRatePerSec || Number((limit / (windowMs / 1000)).toFixed(6)));
+
+  return {
+    algorithm,
+    limit,
+    windowMs,
+    refillRatePerSec,
+    updatedAt: base.updatedAt || activeAlgoSettings.updatedAt || new Date().toISOString(),
+    algorithms,
+  };
+}
+
 class RateLimitService {
-  constructor({ productsPath, benchmarkResultsPath } = {}) {
+  constructor({ productsPath, benchmarkResultsPath, database, now = () => Date.now() } = {}) {
     this.productsPath = productsPath || path.join(__dirname, '../data/products.json');
     this.benchmarkResultsPath =
       benchmarkResultsPath || path.join(__dirname, '../../../benchmarks/results/benchmark-results.json');
 
-    this.products = JSON.parse(fs.readFileSync(this.productsPath, 'utf8'));
-    this.config = {
+    this.products = [];
+    const initialIso = new Date(now()).toISOString();
+    this.config = normalizeConfig({
       algorithm: ALGORITHMS.SLIDING_WINDOW,
       limit: 5,
       windowMs: 10000,
       refillRatePerSec: 0.5,
-    };
+      updatedAt: initialIso,
+    });
 
+    this.database = database || new MysqlDatabase();
+    this.now = now;
+    this.initialized = false;
+    this.initializationError = null;
+    this.initializationPromise = null;
+    this.policyMutex = new ClientMutex();
     this.limiters = this._buildLimiters(this.config);
-    this.logs = [];
-    this.requestSequence = 0;
-    this.acceptedOrdersByProduct = new Map();
+  }
+
+  async initialize() {
+    if (this.initialized) {
+      return;
+    }
+    if (this.initializationPromise) {
+      return this.initializationPromise;
+    }
+
+    this.initializationPromise = (async () => {
+      try {
+        const seedProducts = JSON.parse(fs.readFileSync(this.productsPath, 'utf8'));
+        const state = await this.database.initialize(seedProducts, this.config);
+
+        this.products = state.products;
+        this.config = normalizeConfig(state.config, this.config);
+        this.limiters = this._buildLimiters(this.config);
+        this.initialized = true;
+        this.initializationError = null;
+      } catch (error) {
+        this.initializationError = error;
+        throw error;
+      } finally {
+        this.initializationPromise = null;
+      }
+    })();
+    return this.initializationPromise;
+  }
+
+  ensureInitialized() {
+    if (!this.initialized) {
+      if (this.initializationError) {
+        throw this.initializationError;
+      }
+      throw new DatabaseUnavailableError(
+        'FlashShield is waiting for MySQL. Configure backend/.env and confirm MySQL is running.'
+      );
+    }
+  }
+
+  async checkDatabase() {
+    if (!this.initialized) {
+      await this.initialize();
+      return true;
+    }
+    return this.database.healthCheck();
   }
 
   _buildLimiters(config) {
+    const fwCfg = config.algorithms?.[ALGORITHMS.FIXED_WINDOW] || config;
+    const swCfg = config.algorithms?.[ALGORITHMS.SLIDING_WINDOW] || config;
+    const tbCfg = config.algorithms?.[ALGORITHMS.TOKEN_BUCKET] || config;
+
     return {
       [ALGORITHMS.FIXED_WINDOW]: createRateLimiter(ALGORITHMS.FIXED_WINDOW, {
-        limit: config.limit,
-        windowMs: config.windowMs,
+        limit: config.algorithm === ALGORITHMS.FIXED_WINDOW ? config.limit : fwCfg.limit,
+        windowMs: config.algorithm === ALGORITHMS.FIXED_WINDOW ? config.windowMs : fwCfg.windowMs,
+        now: this.now,
       }),
       [ALGORITHMS.SLIDING_WINDOW]: createRateLimiter(ALGORITHMS.SLIDING_WINDOW, {
-        limit: config.limit,
-        windowMs: config.windowMs,
+        limit: config.algorithm === ALGORITHMS.SLIDING_WINDOW ? config.limit : swCfg.limit,
+        windowMs: config.algorithm === ALGORITHMS.SLIDING_WINDOW ? config.windowMs : swCfg.windowMs,
+        now: this.now,
       }),
       [ALGORITHMS.TOKEN_BUCKET]: createRateLimiter(ALGORITHMS.TOKEN_BUCKET, {
-        capacity: config.limit,
-        refillRatePerSec: config.refillRatePerSec,
-        windowMs: config.windowMs,
+        capacity: config.algorithm === ALGORITHMS.TOKEN_BUCKET ? config.limit : tbCfg.capacity,
+        refillRatePerSec:
+          config.algorithm === ALGORITHMS.TOKEN_BUCKET
+            ? config.refillRatePerSec
+            : tbCfg.refillRatePerSec,
+        windowMs: config.algorithm === ALGORITHMS.TOKEN_BUCKET ? config.windowMs : tbCfg.windowMs,
+        now: this.now,
       }),
     };
   }
 
-  getProducts() {
-    // Inventory remains independent of rate limiting; acceptedOrders only reflects accepted queue items.
-    return this.products.map((product) => ({
-      ...product,
-      acceptedOrders: this.acceptedOrdersByProduct.get(product.id) || 0,
-    }));
+  _buildLimiterForConfig(algorithm, algoConfig) {
+    if (algorithm === ALGORITHMS.TOKEN_BUCKET) {
+      return createRateLimiter(ALGORITHMS.TOKEN_BUCKET, {
+        capacity: algoConfig.limit || algoConfig.capacity,
+        refillRatePerSec: algoConfig.refillRatePerSec,
+        windowMs: algoConfig.windowMs,
+        now: this.now,
+      });
+    }
+    return createRateLimiter(algorithm, {
+      limit: algoConfig.limit,
+      windowMs: algoConfig.windowMs,
+      now: this.now,
+    });
   }
 
-  getProductById(productId) {
-    return this.products.find((p) => p.id === productId) || null;
+  _syncConfig(config) {
+    const normalized = normalizeConfig(config, this.config);
+    if (JSON.stringify(this.config) !== JSON.stringify(normalized)) {
+      this.config = normalized;
+      this.limiters = this._buildLimiters(normalized);
+    }
+  }
+
+  async refreshConfig() {
+    this.ensureInitialized();
+    const config = await this.database.getConfig();
+    this._syncConfig(config);
+    return JSON.parse(JSON.stringify(this.config));
+  }
+
+  async getProducts() {
+    this.ensureInitialized();
+    return this.database.getProducts();
+  }
+
+  async getProductById(productId) {
+    this.ensureInitialized();
+    return this.database.getProductById(productId);
+  }
+
+  async createProduct(input = {}) {
+    this.ensureInitialized();
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new ValidationError('Product data must be an object.');
+    }
+
+    const stringField = (field, maximum) => {
+      if (typeof input[field] !== 'string' || input[field].trim().length === 0) {
+        throw new ValidationError(`${field} is required.`);
+      }
+      const value = input[field].trim();
+      if (value.length > maximum) {
+        throw new ValidationError(`${field} must be at most ${maximum} characters.`);
+      }
+      return value;
+    };
+
+    const id = stringField('id', 64);
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+      throw new ValidationError('id may contain only letters, numbers, underscores, and hyphens.');
+    }
+    const name = stringField('name', 255);
+    const category = stringField('category', 100);
+    const badge = stringField('badge', 100);
+    const image = stringField('image', 512);
+    const description = stringField('description', 16000);
+    const originalPrice = Number(input.originalPrice);
+    const flashPrice = Number(input.flashPrice);
+    const discountPercent = Number(input.discountPercent);
+    const stockAvailable = Number(input.stockAvailable);
+    const maxPrice = 9999999999.99;
+    if (!Number.isFinite(originalPrice) || originalPrice <= 0 || originalPrice > maxPrice) {
+      throw new ValidationError(`originalPrice must be greater than zero and at most ${maxPrice}.`);
+    }
+    if (
+      !Number.isFinite(flashPrice) ||
+      flashPrice < 0 ||
+      flashPrice > originalPrice ||
+      flashPrice > maxPrice
+    ) {
+      throw new ValidationError('flashPrice must be between zero and originalPrice.');
+    }
+    if (!Number.isInteger(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+      throw new ValidationError('discountPercent must be an integer between 0 and 100.');
+    }
+    if (!Number.isSafeInteger(stockAvailable) || stockAvailable < 0 || stockAvailable > 2147483647) {
+      throw new ValidationError('stockAvailable must be an integer between 0 and 2147483647.');
+    }
+
+    const product = {
+      id,
+      name,
+      category,
+      originalPrice,
+      flashPrice,
+      discountPercent,
+      stockAvailable,
+      badge,
+      image,
+      description,
+    };
+    try {
+      const created = await this.database.createProduct(product);
+      this.products = [...this.products.filter((item) => item.id !== created.id), created];
+      return created;
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') {
+        throw new ConflictError(`A product with id "${id}" already exists.`);
+      }
+      throw error;
+    }
   }
 
   getConfig() {
-    return { ...this.config };
+    this.ensureInitialized();
+    return JSON.parse(JSON.stringify(this.config));
   }
 
-  updateConfig({ algorithm, limit, windowMs, refillRatePerSec } = {}) {
-    const nextAlgorithm = algorithm !== undefined ? algorithm : this.config.algorithm;
-    if (!VALID_ALGORITHMS.has(nextAlgorithm)) {
+  _validateAlgorithmConfig(algorithm, rawInput = {}, fallbackConfig = this.config) {
+    if (!VALID_ALGORITHMS.has(algorithm)) {
       throw new ValidationError(
-        `Invalid algorithm "${nextAlgorithm}". Choose one of: ${Array.from(VALID_ALGORITHMS).join(', ')}`
+        `Invalid algorithm "${algorithm}". Choose one of: ${Array.from(VALID_ALGORITHMS).join(', ')}`
       );
     }
 
-    const nextLimit = limit !== undefined ? Number(limit) : this.config.limit;
-    if (!Number.isInteger(nextLimit) || nextLimit <= 0 || nextLimit > 10000) {
+    const prevAlgo = fallbackConfig.algorithms?.[algorithm] || {};
+
+    if (algorithm === ALGORITHMS.TOKEN_BUCKET) {
+      const rawCapacity =
+        rawInput.capacity !== undefined
+          ? rawInput.capacity
+          : rawInput.limit !== undefined
+            ? rawInput.limit
+            : prevAlgo.capacity !== undefined
+              ? prevAlgo.capacity
+              : fallbackConfig.limit;
+      const capacity = Number(rawCapacity);
+      if (!Number.isInteger(capacity) || capacity <= 0 || capacity > 10000) {
+        throw new ValidationError('capacity must be a positive integer between 1 and 10000');
+      }
+
+      let windowMs = rawInput.windowMs !== undefined ? Number(rawInput.windowMs) : undefined;
+      if (windowMs !== undefined && (!Number.isFinite(windowMs) || windowMs < 100 || windowMs > 3600000)) {
+        throw new ValidationError('windowMs must be between 100 and 3600000 milliseconds');
+      }
+
+      let refillRatePerSec;
+      if (
+        rawInput.refillRatePerSec !== undefined &&
+        rawInput.refillRatePerSec !== null &&
+        rawInput.refillRatePerSec !== ''
+      ) {
+        refillRatePerSec = Number(rawInput.refillRatePerSec);
+      } else if (windowMs !== undefined) {
+        refillRatePerSec = Number((capacity / (windowMs / 1000)).toFixed(6));
+      } else if (prevAlgo.refillRatePerSec !== undefined) {
+        refillRatePerSec = Number(prevAlgo.refillRatePerSec);
+      } else {
+        refillRatePerSec = Number(fallbackConfig.refillRatePerSec);
+      }
+
+      if (!Number.isFinite(refillRatePerSec) || refillRatePerSec <= 0 || refillRatePerSec > 100000) {
+        throw new ValidationError('refillRatePerSec must be a positive number between 0.001 and 100000');
+      }
+
+      const derivedWindowMs =
+        windowMs !== undefined
+          ? windowMs
+          : Math.max(100, Math.min(3600000, Math.round((capacity / refillRatePerSec) * 1000)));
+
+      return {
+        limit: capacity,
+        capacity,
+        refillRatePerSec,
+        windowMs: derivedWindowMs,
+      };
+    }
+
+    const rawLimit =
+      rawInput.limit !== undefined
+        ? rawInput.limit
+        : prevAlgo.limit !== undefined
+          ? prevAlgo.limit
+          : fallbackConfig.limit;
+    const limit = Number(rawLimit);
+    if (!Number.isInteger(limit) || limit <= 0 || limit > 10000) {
       throw new ValidationError('limit must be a positive integer between 1 and 10000');
     }
 
-    const nextWindowMs = windowMs !== undefined ? Number(windowMs) : this.config.windowMs;
-    if (!Number.isFinite(nextWindowMs) || nextWindowMs < 100 || nextWindowMs > 3600000) {
+    const rawWindowMs =
+      rawInput.windowMs !== undefined
+        ? rawInput.windowMs
+        : prevAlgo.windowMs !== undefined
+          ? prevAlgo.windowMs
+          : fallbackConfig.windowMs;
+    const windowMs = Number(rawWindowMs);
+    if (!Number.isFinite(windowMs) || windowMs < 100 || windowMs > 3600000) {
       throw new ValidationError('windowMs must be between 100 and 3600000 milliseconds');
     }
 
-    const derivedRate = nextLimit / (nextWindowMs / 1000);
-    const nextRate =
-      refillRatePerSec !== undefined && refillRatePerSec !== null && refillRatePerSec !== ''
-        ? Number(refillRatePerSec)
-        : Number(derivedRate.toFixed(6));
-
-    if (!Number.isFinite(nextRate) || nextRate <= 0) {
-      throw new ValidationError('refillRatePerSec must be a positive number');
-    }
-
-    this.config = {
-      algorithm: nextAlgorithm,
-      limit: nextLimit,
-      windowMs: nextWindowMs,
-      refillRatePerSec: nextRate,
+    return {
+      limit,
+      windowMs,
+      refillRatePerSec: Number((limit / (windowMs / 1000)).toFixed(6)),
     };
-
-    // Rebuild limiters with new settings so old window states don't skew the new config
-    this.limiters = this._buildLimiters(this.config);
-    return this.getConfig();
   }
 
-  async processPurchase({ clientId, productId, algorithm, source = 'buy-now', customLimiter = null } = {}) {
-    if (typeof clientId !== 'string' || clientId.trim().length === 0) {
-      throw new ValidationError('clientId is required and must be a non-empty string');
+  /**
+   * Globally activates one rate-limiting algorithm and persists its configuration in MySQL.
+   * Serialized via policyMutex and MySQL row lock so concurrent activation requests resolve safely.
+   */
+  async activatePolicy({ algorithm, limit, windowMs, capacity, refillRatePerSec } = {}) {
+    return this.policyMutex.runExclusive('global-policy', async () => {
+      const current = await this.refreshConfig();
+      const targetAlgorithm = algorithm !== undefined ? algorithm : current.algorithm;
+      const validated = this._validateAlgorithmConfig(
+        targetAlgorithm,
+        { limit, windowMs, capacity, refillRatePerSec },
+        current
+      );
+      const updatedAt = new Date().toISOString();
+
+      const nextAlgorithms = {
+        ...current.algorithms,
+        [targetAlgorithm]:
+          targetAlgorithm === ALGORITHMS.TOKEN_BUCKET
+            ? {
+                capacity: validated.capacity,
+                refillRatePerSec: validated.refillRatePerSec,
+                windowMs: validated.windowMs,
+                updatedAt,
+              }
+            : {
+                limit: validated.limit,
+                windowMs: validated.windowMs,
+                updatedAt,
+              },
+      };
+
+      const nextConfig = {
+        algorithm: targetAlgorithm,
+        limit: validated.limit,
+        windowMs: validated.windowMs,
+        refillRatePerSec: validated.refillRatePerSec,
+        updatedAt,
+        algorithms: nextAlgorithms,
+      };
+
+      await this.database.saveConfig(nextConfig);
+      this._syncConfig(nextConfig);
+      return this.getConfig();
+    });
+  }
+
+  async updateConfig(payload = {}) {
+    return this.activatePolicy(payload);
+  }
+
+  async processPurchase({
+    clientId,
+    productId,
+    algorithm,
+    source = 'storefront',
+    idempotencyKey,
+  } = {}) {
+    this.ensureInitialized();
+    if (typeof clientId !== 'string' || clientId.trim().length === 0 || clientId.trim().length > 128) {
+      throw new ValidationError('clientId is required and must contain between 1 and 128 characters');
     }
     const cleanClientId = clientId.trim();
 
     if (typeof productId !== 'string' || productId.trim().length === 0) {
       throw new ValidationError('productId is required');
     }
-    const product = this.getProductById(productId.trim());
+    const product = await this.getProductById(productId.trim());
     if (!product) {
       throw new ValidationError(`Unknown productId "${productId}"`);
     }
 
-    const selectedAlgorithm = algorithm || this.config.algorithm;
-    if (!VALID_ALGORITHMS.has(selectedAlgorithm)) {
-      throw new ValidationError(`Invalid algorithm "${selectedAlgorithm}"`);
+    let cleanIdempotencyKey = null;
+    if (idempotencyKey !== undefined && idempotencyKey !== null) {
+      if (
+        typeof idempotencyKey !== 'string' ||
+        idempotencyKey.trim().length === 0 ||
+        idempotencyKey.trim().length > 128
+      ) {
+        throw new ValidationError('Idempotency-Key must contain between 1 and 128 characters.');
+      }
+      cleanIdempotencyKey = idempotencyKey.trim();
     }
 
-    const limiter = customLimiter || this.limiters[selectedAlgorithm];
-    const startNs = process.hrtime.bigint();
-    const result = await limiter.allowRequestAsync(cleanClientId);
-    const elapsedNs = process.hrtime.bigint() - startNs;
-    const responseTimeMs = Number((Number(elapsedNs) / 1e6).toFixed(4));
-
-    this.requestSequence += 1;
-    const requestId = `REQ-${String(this.requestSequence).padStart(5, '0')}`;
-    const httpStatus = result.allowed ? 200 : 429;
-    const message = result.allowed ? ALLOWED_MESSAGE : BLOCKED_MESSAGE;
-
-    if (result.allowed) {
-      const currentAccepted = this.acceptedOrdersByProduct.get(product.id) || 0;
-      this.acceptedOrdersByProduct.set(product.id, currentAccepted + 1);
+    if (algorithm !== undefined && algorithm !== null && !VALID_ALGORITHMS.has(algorithm)) {
+      throw new ValidationError(`Invalid algorithm "${algorithm}"`);
     }
+    const idempotencyFingerprint = cleanIdempotencyKey
+      ? createHash('sha256')
+          .update(
+            JSON.stringify({
+              clientId: cleanClientId,
+              productId: product.id,
+              algorithm: algorithm || null,
+              source,
+            })
+          )
+          .digest('hex')
+      : null;
 
-    const logEntry = {
-      requestId,
-      clientId: cleanClientId,
-      productId: product.id,
-      productName: product.name,
-      algorithm: selectedAlgorithm,
-      timestamp: new Date(result.timestampMs).toISOString(),
-      timestampMs: result.timestampMs,
-      decision: result.decision,
-      httpStatus,
-      responseTimeMs,
-      source,
-      remaining: result.remaining,
-      retryAfterMs: result.retryAfterMs,
-      details: result.details,
-    };
+    const outcome = await this.database.withLimiterState(
+      algorithm || null,
+      cleanClientId,
+      async ({ state, config, algorithm: selectedAlgorithm }) => {
+        this._syncConfig(config);
+        const limiter = this.limiters[selectedAlgorithm];
+        limiter.restoreClientState(cleanClientId, state);
 
-    this.logs.unshift(logEntry);
-    if (this.logs.length > 2000) {
-      this.logs.length = 2000;
-    }
+        let result;
+        let responseTimeMs;
+        let nextState;
+        try {
+          const startNs = process.hrtime.bigint();
+          result = await limiter.allowRequestAsync(cleanClientId, this.now());
+          responseTimeMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(4));
+          nextState = limiter.serializeClientState(cleanClientId);
+        } finally {
+          limiter.reset(cleanClientId);
+        }
 
-    return {
-      requestId,
-      allowed: result.allowed,
-      decision: result.decision,
-      httpStatus,
-      message,
-      algorithm: selectedAlgorithm,
-      clientId: cleanClientId,
-      product: {
-        id: product.id,
-        name: product.name,
-        flashPrice: product.flashPrice,
+        const httpStatus = result.allowed ? 200 : 429;
+        const entry = {
+          clientId: cleanClientId,
+          productId: product.id,
+          productName: product.name,
+          algorithm: selectedAlgorithm,
+          timestamp: new Date(result.timestampMs).toISOString(),
+          timestampMs: result.timestampMs,
+          decision: result.decision,
+          httpStatus,
+          responseTimeMs,
+          source,
+          remaining: result.remaining,
+          retryAfterMs: result.retryAfterMs,
+          details: result.details,
+        };
+
+        return {
+          state: nextState,
+          entry,
+          allowed: result.allowed,
+          result,
+          responseTimeMs,
+          httpStatus,
+        };
       },
-      limit: result.limit,
-      remaining: result.remaining,
-      retryAfterMs: result.retryAfterMs,
-      responseTimeMs,
-      timestamp: logEntry.timestamp,
-      details: result.details,
-    };
+      {
+        idempotencyKey: cleanIdempotencyKey,
+        idempotencyFingerprint,
+        createResponse: (savedRequest, evaluation) => {
+          const result = evaluation.result;
+          return {
+            requestId: savedRequest.requestId,
+            allowed: result.allowed,
+            decision: result.decision,
+            httpStatus: evaluation.httpStatus,
+            message: result.allowed ? ALLOWED_MESSAGE : BLOCKED_MESSAGE,
+            algorithm: result.algorithm,
+            clientId: cleanClientId,
+            product: {
+              id: product.id,
+              name: product.name,
+              flashPrice: product.flashPrice,
+            },
+            limit: result.limit,
+            remaining: result.remaining,
+            retryAfterMs: result.retryAfterMs,
+            responseTimeMs: evaluation.responseTimeMs,
+            timestamp: new Date(result.timestampMs).toISOString(),
+            details: result.details,
+          };
+        },
+      }
+    );
+
+    return outcome.response;
+  }
+
+  /**
+   * Executes an independent algorithm test in complete isolation from Storefront counters
+   * and without modifying the globally active Storefront policy in MySQL.
+   */
+  async runIndependentTest({
+    algorithm,
+    clientId = 'test-client-1',
+    productId = 'prod-101',
+    limit,
+    windowMs,
+    capacity,
+    refillRatePerSec,
+    source = 'independent-test',
+  } = {}) {
+    const current = await this.refreshConfig();
+    if (!VALID_ALGORITHMS.has(algorithm)) {
+      throw new ValidationError(
+        `Invalid algorithm "${algorithm}". Choose one of: ${Array.from(VALID_ALGORITHMS).join(', ')}`
+      );
+    }
+    if (typeof clientId !== 'string' || clientId.trim().length === 0 || clientId.trim().length > 128) {
+      throw new ValidationError('clientId is required and must contain between 1 and 128 characters');
+    }
+    const cleanClientId = clientId.trim();
+
+    if (typeof productId !== 'string' || productId.trim().length === 0) {
+      throw new ValidationError('productId is required');
+    }
+    const product = await this.getProductById(productId.trim());
+    if (!product) {
+      throw new ValidationError(`Unknown productId "${productId}"`);
+    }
+
+    const testConfig = this._validateAlgorithmConfig(
+      algorithm,
+      { limit, windowMs, capacity, refillRatePerSec },
+      current
+    );
+
+    const outcome = await this.database.withTestLimiterState(
+      algorithm,
+      cleanClientId,
+      testConfig,
+      async ({ state }) => {
+        const limiter = this._buildLimiterForConfig(algorithm, testConfig);
+        limiter.restoreClientState(cleanClientId, state);
+
+        let result;
+        let responseTimeMs;
+        let nextState;
+        try {
+          const startNs = process.hrtime.bigint();
+          result = await limiter.allowRequestAsync(cleanClientId, this.now());
+          responseTimeMs = Number((Number(process.hrtime.bigint() - startNs) / 1e6).toFixed(4));
+          nextState = limiter.serializeClientState(cleanClientId);
+        } finally {
+          limiter.reset(cleanClientId);
+        }
+
+        const httpStatus = result.allowed ? 200 : 429;
+        const entry = {
+          clientId: cleanClientId,
+          productId: product.id,
+          productName: product.name,
+          algorithm,
+          timestamp: new Date(result.timestampMs).toISOString(),
+          timestampMs: result.timestampMs,
+          decision: result.decision,
+          httpStatus,
+          responseTimeMs,
+          source,
+          remaining: result.remaining,
+          retryAfterMs: result.retryAfterMs,
+          details: result.details,
+        };
+
+        return {
+          state: nextState,
+          entry,
+          allowed: result.allowed,
+          result,
+          responseTimeMs,
+          httpStatus,
+        };
+      },
+      {
+        createResponse: (savedRequest, evaluation) => {
+          const result = evaluation.result;
+          return {
+            requestId: savedRequest.requestId,
+            allowed: result.allowed,
+            decision: result.decision,
+            httpStatus: evaluation.httpStatus,
+            message: result.allowed ? ALLOWED_MESSAGE : BLOCKED_MESSAGE,
+            algorithm: result.algorithm,
+            globalActiveAlgorithm: current.algorithm,
+            source,
+            clientId: cleanClientId,
+            product: {
+              id: product.id,
+              name: product.name,
+              flashPrice: product.flashPrice,
+            },
+            limit: result.limit,
+            remaining: result.remaining,
+            retryAfterMs: result.retryAfterMs,
+            responseTimeMs: evaluation.responseTimeMs,
+            timestamp: new Date(result.timestampMs).toISOString(),
+            details: result.details,
+          };
+        },
+      }
+    );
+
+    return outcome.response;
   }
 
   async simulateBurst({
@@ -194,9 +706,12 @@ class RateLimitService {
     algorithm,
     limit,
     windowMs,
+    capacity,
+    refillRatePerSec,
     requestCount = 10,
     delayMs = 0,
   } = {}) {
+    const current = await this.refreshConfig();
     const count = Number(requestCount);
     if (!Number.isInteger(count) || count < 1 || count > 200) {
       throw new ValidationError('requestCount must be an integer between 1 and 200');
@@ -207,20 +722,26 @@ class RateLimitService {
       throw new ValidationError('delayMs must be between 0 and 2000');
     }
 
-    // Apply updated configuration if provided by the simulator UI
-    if (algorithm !== undefined || limit !== undefined || windowMs !== undefined) {
-      this.updateConfig({ algorithm, limit, windowMs });
-    }
+    const targetAlgorithm = algorithm || current.algorithm;
+    const validatedConfig = this._validateAlgorithmConfig(
+      targetAlgorithm,
+      { limit, windowMs, capacity, refillRatePerSec },
+      current
+    );
 
-    const activeAlgorithm = this.config.algorithm;
+    // Independent simulation NEVER mutates the globally active Storefront policy
     const startTotalNs = process.hrtime.bigint();
     const results = [];
 
     for (let i = 0; i < count; i += 1) {
-      const outcome = await this.processPurchase({
+      const outcome = await this.runIndependentTest({
         clientId,
         productId,
-        algorithm: activeAlgorithm,
+        algorithm: targetAlgorithm,
+        limit: validatedConfig.limit,
+        windowMs: validatedConfig.windowMs,
+        capacity: validatedConfig.capacity,
+        refillRatePerSec: validatedConfig.refillRatePerSec,
         source: 'simulator',
       });
       results.push(outcome);
@@ -238,9 +759,11 @@ class RateLimitService {
       summary: {
         clientId: clientId.trim(),
         productId,
-        algorithm: activeAlgorithm,
-        limit: this.config.limit,
-        windowMs: this.config.windowMs,
+        algorithm: targetAlgorithm,
+        globalActiveAlgorithm: current.algorithm,
+        limit: validatedConfig.limit,
+        windowMs: validatedConfig.windowMs,
+        refillRatePerSec: validatedConfig.refillRatePerSec,
         totalRequests: results.length,
         allowedCount,
         blockedCount,
@@ -251,87 +774,124 @@ class RateLimitService {
     };
   }
 
-  getDashboardStats() {
-    const totalRequests = this.logs.length;
-    const allowedRequests = this.logs.filter((l) => l.decision === 'ALLOW').length;
-    const blockedRequests = totalRequests - allowedRequests;
-    const successRate =
-      totalRequests > 0 ? Number(((allowedRequests / totalRequests) * 100).toFixed(2)) : 0;
+  async getDashboardStats() {
+    this.ensureInitialized();
+    const dashboard = await this.database.getDashboardStats();
+    this._syncConfig(dashboard.config);
+    dashboard.config = this.getConfig();
+    dashboard.selectedAlgorithm = dashboard.config.algorithm;
+    return dashboard;
+  }
 
-    const avgResponseTimeMs =
-      totalRequests > 0
-        ? Number(
-            (this.logs.reduce((acc, item) => acc + item.responseTimeMs, 0) / totalRequests).toFixed(4)
-          )
-        : 0;
+  async getAlgorithmState(algorithm, { clientId, scope = 'test' } = {}) {
+    if (!VALID_ALGORITHMS.has(algorithm)) {
+      throw new ValidationError(`Unsupported algorithm "${algorithm}"`);
+    }
+    if (!['storefront', 'test'].includes(scope)) {
+      throw new ValidationError('scope must be storefront or test');
+    }
 
-    const clientMap = new Map();
-    const algoMap = {
-      [ALGORITHMS.FIXED_WINDOW]: { algorithm: ALGORITHMS.FIXED_WINDOW, total: 0, allowed: 0, blocked: 0 },
-      [ALGORITHMS.SLIDING_WINDOW]: { algorithm: ALGORITHMS.SLIDING_WINDOW, total: 0, allowed: 0, blocked: 0 },
-      [ALGORITHMS.TOKEN_BUCKET]: { algorithm: ALGORITHMS.TOKEN_BUCKET, total: 0, allowed: 0, blocked: 0 },
-    };
+    const config = await this.refreshConfig();
+    const nowMs = this.now();
+    const savedAlgoConfig = config.algorithms?.[algorithm] || config;
+    let effectiveConfig =
+      algorithm === ALGORITHMS.TOKEN_BUCKET
+        ? {
+            limit: savedAlgoConfig.capacity || config.limit,
+            capacity: savedAlgoConfig.capacity || config.limit,
+            refillRatePerSec: savedAlgoConfig.refillRatePerSec || config.refillRatePerSec,
+            windowMs: savedAlgoConfig.windowMs || config.windowMs,
+          }
+        : {
+            limit: savedAlgoConfig.limit || config.limit,
+            windowMs: savedAlgoConfig.windowMs || config.windowMs,
+          };
 
-    for (const entry of this.logs) {
-      if (!clientMap.has(entry.clientId)) {
-        clientMap.set(entry.clientId, {
-          clientId: entry.clientId,
-          total: 0,
-          allowed: 0,
-          blocked: 0,
-          lastSeen: entry.timestamp,
-          lastAlgorithm: entry.algorithm,
-        });
-      }
-      const c = clientMap.get(entry.clientId);
-      c.total += 1;
-      if (entry.decision === 'ALLOW') {
-        c.allowed += 1;
-      } else {
-        c.blocked += 1;
-      }
+    const persistedStates =
+      scope === 'test'
+        ? await this.database.getTestLimiterStates(algorithm)
+        : await this.database.getLimiterStates(algorithm);
 
-      if (algoMap[entry.algorithm]) {
-        algoMap[entry.algorithm].total += 1;
-        if (entry.decision === 'ALLOW') {
-          algoMap[entry.algorithm].allowed += 1;
-        } else {
-          algoMap[entry.algorithm].blocked += 1;
-        }
+    if (scope === 'test' && clientId) {
+      const match = persistedStates.find((item) => item.clientId === clientId);
+      if (match && match.config) {
+        effectiveConfig = match.config;
       }
     }
 
-    const clientStats = Array.from(clientMap.values()).map((c) => ({
-      ...c,
-      successRate: c.total > 0 ? Number(((c.allowed / c.total) * 100).toFixed(1)) : 0,
-    }));
+    const limiter = this._buildLimiterForConfig(algorithm, effectiveConfig);
+    for (const persisted of persistedStates) {
+      try {
+        limiter.restoreClientState(persisted.clientId, persisted.state);
+      } catch {
+        // Ignore stale incompatible snapshots when inspecting
+      }
+    }
+
+    const clientIds = persistedStates.map((item) => item.clientId);
+    const targetClientId = clientId || clientIds[0] || 'guest-shopper-1';
+    const activeClient = limiter.getClientState(targetClientId, nowMs);
 
     return {
-      totalRequests,
-      allowedRequests,
-      blockedRequests,
-      successRate,
-      avgResponseTimeMs,
-      selectedAlgorithm: this.config.algorithm,
-      config: this.getConfig(),
-      recentActivity: this.logs.slice(0, 20),
-      clientStats,
-      algorithmBreakdown: Object.values(algoMap),
+      algorithm,
+      scope,
+      globalActiveAlgorithm: config.algorithm,
+      isGloballyActive: config.algorithm === algorithm,
+      config: effectiveConfig,
+      activeClient,
+      clients: clientIds.map((id) => limiter.getClientState(id, nowMs)),
+      timestamp: new Date(nowMs).toISOString(),
     };
   }
 
-  getSlidingWindowState(clientId) {
-    const sw = this.limiters[ALGORITHMS.SLIDING_WINDOW];
-    const nowMs = Date.now();
+  async getSlidingWindowState(clientId, scope) {
+    const config = await this.refreshConfig();
+    const nowMs = this.now();
+
+    const storefrontStates = await this.database.getLimiterStates(ALGORITHMS.SLIDING_WINDOW);
+    const testStates = await this.database.getTestLimiterStates(ALGORITHMS.SLIDING_WINDOW);
+
+    const hasStorefrontClient =
+      clientId && storefrontStates.some((item) => item.clientId === clientId);
+    const testEntry = clientId ? testStates.find((item) => item.clientId === clientId) : null;
+
+    const useTestScope =
+      scope === 'test' || (scope !== 'storefront' && !hasStorefrontClient && Boolean(testEntry));
+
+    const effectiveConfig =
+      useTestScope && testEntry?.config
+        ? testEntry.config
+        : {
+            limit: config.algorithms?.[ALGORITHMS.SLIDING_WINDOW]?.limit || config.limit,
+            windowMs: config.algorithms?.[ALGORITHMS.SLIDING_WINDOW]?.windowMs || config.windowMs,
+          };
+
+    const sw = createRateLimiter(ALGORITHMS.SLIDING_WINDOW, {
+      limit: effectiveConfig.limit,
+      windowMs: effectiveConfig.windowMs,
+      now: this.now,
+    });
+
+    const sourceRows = useTestScope ? testStates : storefrontStates;
+    for (const persisted of sourceRows) {
+      try {
+        sw.restoreClientState(persisted.clientId, persisted.state);
+      } catch {
+        // Ignore stale snapshot if config changed
+      }
+    }
+
     const clients = sw.getAllClientStates(nowMs);
     const selectedClient = clientId
       ? sw.getClientState(clientId, nowMs)
       : clients[0] || sw.getClientState('guest-shopper-1', nowMs);
 
     return {
+      scope: useTestScope ? 'test' : 'storefront',
+      globalActiveAlgorithm: config.algorithm,
       config: {
-        limit: sw.limit,
-        windowMs: sw.windowMs,
+        limit: effectiveConfig.limit,
+        windowMs: effectiveConfig.windowMs,
       },
       activeClient: selectedClient,
       clients,
@@ -339,41 +899,40 @@ class RateLimitService {
     };
   }
 
-  getLogs({ decision, algorithm, clientId, search, sort = 'newest' } = {}) {
-    let filtered = [...this.logs];
-
-    if (decision && decision !== 'ALL') {
-      filtered = filtered.filter((l) => l.decision === decision);
+  async getLogs({ decision, algorithm, source, clientId, search, sort = 'newest', page, pageSize } = {}) {
+    this.ensureInitialized();
+    const normalizedPage = positiveIntegerParam(page, 1, 'page', 1000000);
+    const normalizedPageSize = positiveIntegerParam(pageSize, 25, 'pageSize', 100);
+    if (decision && !['ALL', 'ALLOW', 'BLOCK'].includes(decision)) {
+      throw new ValidationError('decision must be ALL, ALLOW, or BLOCK');
     }
-    if (algorithm && algorithm !== 'ALL') {
-      filtered = filtered.filter((l) => l.algorithm === algorithm);
+    if (algorithm && algorithm !== 'ALL' && !VALID_ALGORITHMS.has(algorithm)) {
+      throw new ValidationError('algorithm is not supported');
     }
-    if (clientId) {
-      const needle = clientId.toLowerCase();
-      filtered = filtered.filter((l) => l.clientId.toLowerCase().includes(needle));
+    if (source && !VALID_SOURCES.has(source)) {
+      throw new ValidationError('source must be ALL, storefront, test, independent-test, or simulator');
     }
-    if (search) {
-      const q = search.toLowerCase();
-      filtered = filtered.filter(
-        (l) =>
-          l.requestId.toLowerCase().includes(q) ||
-          l.clientId.toLowerCase().includes(q) ||
-          l.productId.toLowerCase().includes(q) ||
-          l.productName.toLowerCase().includes(q) ||
-          l.algorithm.toLowerCase().includes(q)
-      );
+    if (!['newest', 'oldest', 'slowest'].includes(sort)) {
+      throw new ValidationError('sort must be newest, oldest, or slowest');
     }
-
-    if (sort === 'oldest') {
-      filtered.reverse();
-    } else if (sort === 'slowest') {
-      filtered.sort((a, b) => b.responseTimeMs - a.responseTimeMs);
+    for (const [value, name, maxLength] of [
+      [clientId, 'clientId', 128],
+      [search, 'search', 255],
+    ]) {
+      if (value !== undefined && (typeof value !== 'string' || value.length > maxLength)) {
+        throw new ValidationError(`${name} must be a string of at most ${maxLength} characters`);
+      }
     }
-
-    return {
-      total: filtered.length,
-      logs: filtered,
-    };
+    return this.database.getRequestLogs({
+      decision,
+      algorithm,
+      source,
+      clientId,
+      search,
+      sort,
+      page: normalizedPage,
+      pageSize: normalizedPageSize,
+    });
   }
 
   getBenchmarks() {
@@ -392,17 +951,17 @@ class RateLimitService {
     };
   }
 
-  resetAll() {
+  async resetAll() {
+    this.ensureInitialized();
+    await this.database.resetOperationalData();
     Object.values(this.limiters).forEach((limiter) => limiter.reset());
-    this.logs = [];
-    this.requestSequence = 0;
-    this.acceptedOrdersByProduct.clear();
   }
 }
 
 module.exports = {
   RateLimitService,
   ValidationError,
+  ConflictError,
   ALLOWED_MESSAGE,
   BLOCKED_MESSAGE,
 };
