@@ -112,7 +112,7 @@ export default function Footer({ onNavigate, backendOnline, databaseInfo }) {
         </div>
 
         <div className="footer-bottom">
-          <span>FlashShield • SNIST Y24 Phase-2 ApiRateManager</span>
+          <span>FlashShield • E-commerce flash-sale protection</span>
           <span>
             API: {backendOnline ? 'Online' : 'Offline'} • Storage:{' '}
             {databaseInfo?.engine ? databaseInfo.engine.toUpperCase() : 'Checking'}

@@ -1,17 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import AdminLayout from '../components/AdminLayout';
 import {
   AlertCircleIcon,
   CheckCircleIcon,
   ClockIcon,
   RefreshIcon,
+  ShieldIcon,
   ZapIcon,
 } from '../components/Icons';
 import {
   extractApiError,
+  fetchAlgorithmState,
   fetchDashboard,
-  fetchLogs,
-  sendPurchaseRequest,
+  sendIndependentTest,
 } from '../services/api';
 
 export default function FixedWindowPage({
@@ -21,24 +22,34 @@ export default function FixedWindowPage({
   activePage,
   onNavigate,
 }) {
-  const [clientId, setClientId] = useState(defaultClientId || 'shopper-1');
+  const [clientId, setClientId] = useState(defaultClientId || 'fw-tester-1');
+  const [scope, setScope] = useState('test');
+  const [testLimit, setTestLimit] = useState(
+    activeConfig?.algorithms?.['fixed-window']?.limit || activeConfig?.limit || 5
+  );
+  const [testWindowSec, setTestWindowSec] = useState(
+    (activeConfig?.algorithms?.['fixed-window']?.windowMs || activeConfig?.windowMs || 10000) / 1000
+  );
+  const [statePayload, setStatePayload] = useState(null);
   const [dashboard, setDashboard] = useState(null);
-  const [fwLogs, setFwLogs] = useState([]);
   const [nowMs, setNowMs] = useState(Date.now());
   const [loading, setLoading] = useState(true);
   const [probeInfo, setProbeInfo] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
-  async function loadData() {
+  async function loadData(targetClient = clientId, targetScope = scope) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [dashData, logsData] = await Promise.all([
+      const [algoState, dashData] = await Promise.all([
+        fetchAlgorithmState('fixed-window', {
+          clientId: targetClient.trim() || 'fw-tester-1',
+          scope: targetScope,
+        }),
         fetchDashboard(),
-        fetchLogs({ algorithm: 'fixed-window', sort: 'newest' }),
       ]);
+      setStatePayload(algoState);
       setDashboard(dashData);
-      setFwLogs(logsData.logs || []);
       setNowMs(Date.now());
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
@@ -48,30 +59,46 @@ export default function FixedWindowPage({
   }
 
   useEffect(() => {
-    loadData();
+    loadData(clientId, scope);
     const timer = setInterval(() => setNowMs(Date.now()), 250);
     return () => clearInterval(timer);
-  }, []);
+  }, [scope]);
 
   async function handleProbe() {
     setErrorMsg('');
+    const parsedLimit = Number(testLimit);
+    const parsedWindowMs = Math.round(Number(testWindowSec) * 1000);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 10000) {
+      setErrorMsg('Test Limit must be a whole number between 1 and 10000.');
+      return;
+    }
+    if (!Number.isFinite(parsedWindowMs) || parsedWindowMs < 100 || parsedWindowMs > 3600000) {
+      setErrorMsg('Test Window Duration must be between 0.1 and 3600 seconds.');
+      return;
+    }
+
     try {
-      const res = await sendPurchaseRequest({
-        clientId: clientId.trim() || 'shopper-1',
+      const res = await sendIndependentTest('fixed-window', {
+        clientId: clientId.trim() || 'fw-tester-1',
         productId: 'prod-101',
-        algorithm: 'fixed-window',
+        limit: parsedLimit,
+        windowMs: parsedWindowMs,
       });
       setProbeInfo(res);
-      await loadData();
+      setScope('test');
+      await loadData(clientId, 'test');
       if (onDataChanged) onDataChanged();
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
     }
   }
 
-  const config = dashboard?.config || activeConfig || { limit: 5, windowMs: 10000 };
-  const windowDurationMs = config.windowMs || 10000;
-  const limit = config.limit || 5;
+  const effectiveConfig = statePayload?.config || {
+    limit: Number(testLimit) || 5,
+    windowMs: Math.round(Number(testWindowSec) * 1000) || 10000,
+  };
+  const windowDurationMs = effectiveConfig.windowMs || 10000;
+  const limit = effectiveConfig.limit || 5;
   const currentWindowId = Math.floor(nowMs / windowDurationMs);
   const windowStartMs = currentWindowId * windowDurationMs;
   const resetAtMs = windowStartMs + windowDurationMs;
@@ -79,23 +106,9 @@ export default function FixedWindowPage({
   const elapsedMs = Math.max(0, nowMs - windowStartMs);
   const windowElapsedPct = Math.min(100, Math.round((elapsedMs / windowDurationMs) * 100));
 
-  const cleanClient = clientId.trim() || 'shopper-1';
-
-  const latestClientLog = useMemo(() => {
-    return fwLogs.find((l) => l.clientId === cleanClient) || null;
-  }, [fwLogs, cleanClient]);
-
-  const currentCount = useMemo(() => {
-    if (
-      latestClientLog &&
-      latestClientLog.details &&
-      latestClientLog.details.windowId === currentWindowId
-    ) {
-      return latestClientLog.details.currentCount;
-    }
-    return 0;
-  }, [latestClientLog, currentWindowId]);
-
+  const activeClient = statePayload?.activeClient;
+  const currentCount =
+    activeClient && activeClient.windowId === currentWindowId ? activeClient.currentCount : 0;
   const remaining = Math.max(0, limit - currentCount);
   const usagePct = Math.min(100, Math.round((currentCount / limit) * 100));
 
@@ -109,33 +122,43 @@ export default function FixedWindowPage({
     <AdminLayout
       activePage={activePage}
       onNavigate={onNavigate}
-      activeAlgorithm={config.algorithm}
+      activeAlgorithm={statePayload?.globalActiveAlgorithm || activeConfig?.algorithm}
     >
       <div className="section-heading" style={{ marginTop: 0 }}>
         <div>
           <h2>Fixed Window Counter Dashboard</h2>
           <p>
-            Naive baseline algorithm: counts requests in discrete{' '}
-            <span className="mono">{windowDurationMs / 1000}s</span> intervals and resets at every
-            window boundary.
+            Independent testing &amp; live state inspection. Discrete{' '}
+            <span className="mono">{windowDurationMs / 1000}s</span> buckets reset at every boundary.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary" onClick={loadData}>
+          <button type="button" className="btn btn-secondary" onClick={() => loadData(clientId, scope)}>
             <RefreshIcon size={15} />
             <span>Refresh</span>
           </button>
           <button type="button" className="btn btn-primary" onClick={handleProbe}>
             <ZapIcon size={15} />
-            <span>Send 1 Fixed-Window Request</span>
+            <span>Send 1 Fixed-Window Test</span>
           </button>
+        </div>
+      </div>
+
+      <div className="alert alert-info">
+        <ShieldIcon size={18} />
+        <div style={{ fontSize: '0.85rem' }}>
+          <strong>Isolated Independent Testing:</strong> Running tests here executes{' '}
+          <code>fixed-window</code> using separate test counters (<code>test_rate_limit_states</code>
+          ) and does <strong>not</strong> change the globally active Storefront algorithm (
+          <span className="mono">{statePayload?.globalActiveAlgorithm || activeConfig?.algorithm}</span>
+          ).
         </div>
       </div>
 
       <div className="panel">
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="fw-client">Inspect / Test Client ID</label>
+            <label htmlFor="fw-client">Test Client ID</label>
             <input
               id="fw-client"
               type="text"
@@ -144,17 +167,34 @@ export default function FixedWindowPage({
             />
           </div>
           <div className="field">
-            <label>Active Window ID</label>
-            <input type="text" className="mono" value={currentWindowId} readOnly />
+            <label htmlFor="fw-limit">Test Request Limit</label>
+            <input
+              id="fw-limit"
+              type="number"
+              min="1"
+              max="10000"
+              value={testLimit}
+              onChange={(e) => setTestLimit(e.target.value)}
+            />
           </div>
           <div className="field">
-            <label>Next Window Reset Time</label>
+            <label htmlFor="fw-window">Test Window (seconds)</label>
             <input
-              type="text"
-              className="mono"
-              value={new Date(resetAtMs).toLocaleTimeString()}
-              readOnly
+              id="fw-window"
+              type="number"
+              min="0.1"
+              max="3600"
+              step="0.5"
+              value={testWindowSec}
+              onChange={(e) => setTestWindowSec(e.target.value)}
             />
+          </div>
+          <div className="field">
+            <label htmlFor="fw-scope">Inspect Counter Scope</label>
+            <select id="fw-scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <option value="test">Independent Test Counters</option>
+              <option value="storefront">Live Storefront Counters</option>
+            </select>
           </div>
         </div>
       </div>
@@ -166,7 +206,7 @@ export default function FixedWindowPage({
             <strong>
               {probeInfo.decision} (HTTP {probeInfo.httpStatus})
             </strong>{' '}
-            — Count in window <span className="mono">{probeInfo.details.windowId}</span>:{' '}
+            — Independent Test count in window <span className="mono">{probeInfo.details.windowId}</span>:{' '}
             <strong>
               {probeInfo.details.currentCount} / {probeInfo.limit}
             </strong>{' '}
@@ -182,7 +222,7 @@ export default function FixedWindowPage({
         </div>
       )}
 
-      {loading && !dashboard ? (
+      {loading && !statePayload ? (
         <div className="panel">Loading Fixed Window telemetry...</div>
       ) : (
         <>
@@ -190,13 +230,13 @@ export default function FixedWindowPage({
             <div className="stat-card">
               <div className="stat-label">Request Limit</div>
               <div className="stat-value">{limit}</div>
-              <div className="stat-hint">Max per fixed window</div>
+              <div className="stat-hint">Scope: {scope}</div>
             </div>
 
             <div className="stat-card">
               <div className="stat-label">Current Request Count</div>
               <div className="stat-value text-royal">{currentCount}</div>
-              <div className="stat-hint">Client: {cleanClient}</div>
+              <div className="stat-hint">Client: {clientId.trim() || 'fw-tester-1'}</div>
             </div>
 
             <div className="stat-card">
@@ -236,7 +276,7 @@ export default function FixedWindowPage({
 
               <div style={{ marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
-                  <span>Quota Used ({cleanClient})</span>
+                  <span>Quota Used ({clientId.trim() || 'fw-tester-1'})</span>
                   <span className="mono">
                     {currentCount} / {limit} ({usagePct}%)
                   </span>
@@ -273,9 +313,9 @@ export default function FixedWindowPage({
             <div className="panel">
               <div className="panel-header">
                 <div>
-                  <h3 className="panel-title">Fixed Window Historical Totals</h3>
+                  <h3 className="panel-title">Fixed Window Recorded Totals</h3>
                   <p className="panel-subtitle">
-                    Cumulative traffic recorded under <code>fixed-window</code>.
+                    Logged evaluations for <code>fixed-window</code> across Storefront and tests.
                   </p>
                 </div>
               </div>

@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import ProductCard from '../components/ProductCard';
-import { AlertCircleIcon, CheckCircleIcon, SearchIcon } from '../components/Icons';
+import { AlertCircleIcon, CheckCircleIcon, RefreshIcon, SearchIcon } from '../components/Icons';
 
 export default function ProductsPage({
   products,
   clientId,
   onClientIdChange,
   onBuyNow,
+  onReplayPurchase,
   buyingProductId,
   lastPurchaseResult,
 }) {
@@ -52,8 +53,8 @@ export default function ProductsPage({
               Flash Sale Product Catalog
             </h1>
             <p className="panel-subtitle">
-              Browse all discounted items. Clicking Buy Now sends a live purchase request to{' '}
-              <code>POST /api/purchase</code>.
+              Browse all discounted items. Clicking Buy Now sends an idempotent request to{' '}
+              <code>POST /api/purchase</code> enforced by the active global policy.
             </p>
           </div>
           <span className="badge badge-algo">{filteredProducts.length} items shown</span>
@@ -134,13 +135,37 @@ export default function ProductsPage({
               <AlertCircleIcon size={18} />
             )}
           </div>
-          <div>
-            <strong>
-              {lastPurchaseResult.allowed ? 'HTTP 200' : 'HTTP 429'}: {lastPurchaseResult.message}
-            </strong>{' '}
-            <span style={{ fontSize: '0.86rem' }}>
-              ({lastPurchaseResult.product?.name} · Remaining quota: {lastPurchaseResult.remaining})
-            </span>
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+            }}
+          >
+            <div>
+              <strong>
+                {lastPurchaseResult.allowed ? 'HTTP 200' : 'HTTP 429'}: {lastPurchaseResult.message}
+              </strong>{' '}
+              <span style={{ fontSize: '0.86rem' }}>
+                ({lastPurchaseResult.product?.name} · Algorithm: {lastPurchaseResult.algorithm} ·
+                Remaining quota: {lastPurchaseResult.remaining})
+              </span>
+            </div>
+            {lastPurchaseResult.idempotencyKey && onReplayPurchase && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.3rem 0.65rem', fontSize: '0.78rem' }}
+                onClick={onReplayPurchase}
+                disabled={Boolean(buyingProductId)}
+              >
+                <RefreshIcon size={13} />
+                <span>Replay Same Key</span>
+              </button>
+            )}
           </div>
         </div>
       )}

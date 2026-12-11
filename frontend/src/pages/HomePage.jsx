@@ -5,6 +5,7 @@ import {
   ArrowRightIcon,
   CheckCircleIcon,
   ClockIcon,
+  RefreshIcon,
   ShieldIcon,
   SlidersIcon,
   ZapIcon,
@@ -19,6 +20,7 @@ export default function HomePage({
   activeConfig,
   databaseInfo,
   onBuyNow,
+  onReplayPurchase,
   buyingProductId,
   lastPurchaseResult,
   onNavigate,
@@ -33,8 +35,8 @@ export default function HomePage({
           </span>
           <h1>Fair flash-sale checkout, protected against request bursts.</h1>
           <p>
-            Browse limited-time electronics deals below. Every Buy Now request passes through
-            FlashShield&apos;s Express rate-limiting layer before entering order processing.
+            Browse limited-time electronics deals below. Every Buy Now request is evaluated by the
+            globally active rate-limiting policy configured in the Admin Control Center.
           </p>
           <div className="hero-actions">
             <button type="button" className="btn btn-primary" onClick={() => onNavigate('products')}>
@@ -63,7 +65,7 @@ export default function HomePage({
               marginBottom: '0.45rem',
             }}
           >
-            Live Rate-Limiter Policy
+            Globally Active Storefront Policy
           </div>
           <div className="hero-policy-row">
             <span className="hero-policy-label">Active Algorithm</span>
@@ -72,10 +74,12 @@ export default function HomePage({
             </span>
           </div>
           <div className="hero-policy-row">
-            <span className="hero-policy-label">Request Quota</span>
+            <span className="hero-policy-label">Configured Quota</span>
             <span className="hero-policy-val">
               {activeConfig
-                ? `${activeConfig.limit} requests / ${activeConfig.windowMs / 1000}s`
+                ? activeConfig.algorithm === 'token-bucket'
+                  ? `Cap ${activeConfig.limit} · ${activeConfig.refillRatePerSec} tok/s`
+                  : `${activeConfig.limit} requests / ${activeConfig.windowMs / 1000}s`
                 : '—'}
             </span>
           </div>
@@ -93,7 +97,7 @@ export default function HomePage({
               onClick={() => onNavigate('admin')}
             >
               <SlidersIcon size={15} />
-              <span>Open Admin Console</span>
+              <span>Open Algorithm Control Center</span>
             </button>
           </div>
         </div>
@@ -128,7 +132,7 @@ export default function HomePage({
           ))}
         </div>
         <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-          Quotas are isolated per Client ID. Click Buy Now rapidly to trigger HTTP 429 protection.
+          Enforced automatically by backend policy ({activeConfig?.algorithm || 'loading'}).
         </span>
       </div>
 
@@ -161,13 +165,43 @@ export default function HomePage({
                 {lastPurchaseResult.requestId} · {lastPurchaseResult.responseTimeMs} ms
               </span>
             </div>
-            <div style={{ fontSize: '0.84rem', marginTop: '0.3rem', opacity: 0.92 }}>
-              Item: <strong>{lastPurchaseResult.product?.name}</strong> · Algorithm:{' '}
-              <span className="mono">{lastPurchaseResult.algorithm}</span> · Remaining quota:{' '}
-              <strong>{lastPurchaseResult.remaining}</strong>
-              {!lastPurchaseResult.allowed && lastPurchaseResult.retryAfterMs > 0
-                ? ` · Retry after ~${Math.ceil(lastPurchaseResult.retryAfterMs / 1000)}s`
-                : ''}
+            <div
+              style={{
+                fontSize: '0.84rem',
+                marginTop: '0.35rem',
+                opacity: 0.94,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '0.6rem',
+              }}
+            >
+              <span>
+                Item: <strong>{lastPurchaseResult.product?.name}</strong> · Algorithm used:{' '}
+                <span className="mono">{lastPurchaseResult.algorithm}</span> · Remaining quota:{' '}
+                <strong>{lastPurchaseResult.remaining}</strong>
+                {!lastPurchaseResult.allowed && lastPurchaseResult.retryAfterMs > 0
+                  ? ` · Retry after ~${Math.ceil(lastPurchaseResult.retryAfterMs / 1000)}s`
+                  : ''}
+                {lastPurchaseResult.idempotencyKey
+                  ? ` · Key: ${lastPurchaseResult.idempotencyKey}`
+                  : ''}
+                {lastPurchaseResult.wasReplayAttempt ? ' (Idempotent Replay)' : ''}
+              </span>
+
+              {lastPurchaseResult.idempotencyKey && onReplayPurchase && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.3rem 0.65rem', fontSize: '0.78rem' }}
+                  onClick={onReplayPurchase}
+                  disabled={Boolean(buyingProductId)}
+                >
+                  <RefreshIcon size={13} />
+                  <span>Replay Same Key</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -212,9 +246,10 @@ export default function HomePage({
             <ClockIcon size={18} />
           </div>
           <div>
-            <h4>O(1) Request Evaluation</h4>
+            <h4>Idempotent Purchase Protection</h4>
             <p>
-              Every checkout request is evaluated in constant time before hitting order queues.
+              Each Buy Now operation carries a unique Idempotency-Key persisted in MySQL to prevent
+              duplicate orders.
             </p>
           </div>
         </div>
@@ -223,9 +258,10 @@ export default function HomePage({
             <SlidersIcon size={18} />
           </div>
           <div>
-            <h4>Live Policy Switching</h4>
+            <h4>Global Policy Control</h4>
             <p>
-              Switch seamlessly between Fixed Window, Sliding Window, and Token Bucket policies.
+              Admins switch between Fixed Window, Sliding Window, and Token Bucket from one Control
+              Center.
             </p>
           </div>
         </div>

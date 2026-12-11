@@ -8,11 +8,22 @@ import {
 } from '../components/Icons';
 import { extractApiError, fetchLogs } from '../services/api';
 
+function getSourceBadge(source) {
+  if (source === 'storefront' || source === 'buy-now') {
+    return { label: 'Storefront', className: 'badge-teal' };
+  }
+  if (source === 'simulator') {
+    return { label: 'Simulator', className: 'badge-muted' };
+  }
+  return { label: 'Independent Test', className: 'badge-muted' };
+}
+
 export default function LogsPage({ activeConfig, activePage, onNavigate }) {
   const [logs, setLogs] = useState([]);
   const [total, setTotal] = useState(0);
   const [decision, setDecision] = useState('ALL');
   const [algorithm, setAlgorithm] = useState('ALL');
+  const [source, setSource] = useState('ALL');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('newest');
   const [loading, setLoading] = useState(true);
@@ -22,7 +33,7 @@ export default function LogsPage({ activeConfig, activePage, onNavigate }) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const filters = customFilters || { decision, algorithm, search, sort };
+      const filters = customFilters || { decision, algorithm, source, search, sort };
       const data = await fetchLogs(filters);
       setLogs(data.logs);
       setTotal(data.total);
@@ -35,11 +46,11 @@ export default function LogsPage({ activeConfig, activePage, onNavigate }) {
 
   useEffect(() => {
     loadLogs();
-  }, [decision, algorithm, sort]);
+  }, [decision, algorithm, source, sort]);
 
   function handleSearchSubmit(e) {
     e.preventDefault();
-    loadLogs({ decision, algorithm, search, sort });
+    loadLogs({ decision, algorithm, source, search, sort });
   }
 
   return (
@@ -51,7 +62,10 @@ export default function LogsPage({ activeConfig, activePage, onNavigate }) {
       <div className="section-heading" style={{ marginTop: 0 }}>
         <div>
           <h2>Request Audit Logs</h2>
-          <p>Showing {total} recorded backend evaluations persisted from live traffic.</p>
+          <p>
+            Showing {total} recorded evaluations from MySQL with actual algorithm and traffic
+            source.
+          </p>
         </div>
         <button type="button" className="btn btn-secondary" onClick={() => loadLogs()}>
           <RefreshIcon size={15} />
@@ -86,6 +100,15 @@ export default function LogsPage({ activeConfig, activePage, onNavigate }) {
                 <SearchIcon size={15} />
               </span>
             </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="log-source">Traffic Source</label>
+            <select id="log-source" value={source} onChange={(e) => setSource(e.target.value)}>
+              <option value="ALL">All Traffic</option>
+              <option value="storefront">Storefront (Buy Now)</option>
+              <option value="test">Independent Tests &amp; Simulator</option>
+            </select>
           </div>
 
           <div className="field">
@@ -144,7 +167,8 @@ export default function LogsPage({ activeConfig, activePage, onNavigate }) {
           <div style={{ padding: '1.5rem', color: 'var(--muted)' }}>Loading request logs...</div>
         ) : logs.length === 0 ? (
           <div style={{ padding: '1.75rem', color: 'var(--muted)', textAlign: 'center' }}>
-            No matching request logs found. Trigger Buy Now on the Storefront or run the Simulator.
+            No matching request logs found. Trigger Buy Now on the Storefront or run an Independent
+            Test.
           </div>
         ) : (
           <div className="table-wrap" style={{ border: 'none', borderRadius: 0 }}>
@@ -152,48 +176,62 @@ export default function LogsPage({ activeConfig, activePage, onNavigate }) {
               <thead>
                 <tr>
                   <th>Request ID</th>
+                  <th>Source</th>
                   <th>Client ID</th>
                   <th>Product</th>
                   <th>Algorithm</th>
                   <th>Timestamp</th>
                   <th>Decision</th>
-                  <th>HTTP Status</th>
+                  <th>HTTP</th>
                   <th>Response Time</th>
                 </tr>
               </thead>
               <tbody>
-                {logs.map((log) => (
-                  <tr key={log.requestId}>
-                    <td className="mono">{log.requestId}</td>
-                    <td className="mono">{log.clientId}</td>
-                    <td className="wrap">
-                      <span style={{ fontWeight: 500 }}>{log.productName || log.productId}</span>
-                      <div className="mono" style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>
-                        {log.productId}
-                      </div>
-                    </td>
-                    <td>
-                      <span className="badge badge-algo">{log.algorithm}</span>
-                    </td>
-                    <td className="mono">{new Date(log.timestamp).toLocaleTimeString()}</td>
-                    <td>
-                      <span
-                        className={`badge ${
-                          log.decision === 'ALLOW' ? 'badge-allow' : 'badge-block'
-                        }`}
-                      >
-                        {log.decision === 'ALLOW' ? (
-                          <CheckCircleIcon size={12} />
-                        ) : (
-                          <AlertCircleIcon size={12} />
+                {logs.map((log) => {
+                  const sourceBadge = getSourceBadge(log.source);
+                  return (
+                    <tr key={log.requestId}>
+                      <td className="mono">
+                        {log.requestId}
+                        {log.idempotencyKey && (
+                          <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                            Key: {log.idempotencyKey.slice(0, 14)}…
+                          </div>
                         )}
-                        <span>{log.decision}</span>
-                      </span>
-                    </td>
-                    <td className="mono">{log.httpStatus}</td>
-                    <td className="mono">{log.responseTimeMs} ms</td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        <span className={`badge ${sourceBadge.className}`}>{sourceBadge.label}</span>
+                      </td>
+                      <td className="mono">{log.clientId}</td>
+                      <td className="wrap">
+                        <span style={{ fontWeight: 500 }}>{log.productName || log.productId}</span>
+                        <div className="mono" style={{ color: 'var(--muted)', fontSize: '0.75rem' }}>
+                          {log.productId}
+                        </div>
+                      </td>
+                      <td>
+                        <span className="badge badge-algo">{log.algorithm}</span>
+                      </td>
+                      <td className="mono">{new Date(log.timestamp).toLocaleTimeString()}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            log.decision === 'ALLOW' ? 'badge-allow' : 'badge-block'
+                          }`}
+                        >
+                          {log.decision === 'ALLOW' ? (
+                            <CheckCircleIcon size={12} />
+                          ) : (
+                            <AlertCircleIcon size={12} />
+                          )}
+                          <span>{log.decision}</span>
+                        </span>
+                      </td>
+                      <td className="mono">{log.httpStatus}</td>
+                      <td className="mono">{log.responseTimeMs} ms</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

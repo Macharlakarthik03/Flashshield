@@ -53,7 +53,7 @@ export default function App() {
     refreshCoreData();
   }, []);
 
-  async function handleBuyNow(product) {
+  async function handleBuyNow(product, explicitIdempotencyKey) {
     const cleanClient = clientId.trim();
     if (!cleanClient) {
       setErrorBanner('Please enter a non-empty Client ID before clicking Buy Now.');
@@ -66,14 +66,27 @@ export default function App() {
       const outcome = await sendPurchaseRequest({
         clientId: cleanClient,
         productId: product.id,
+        idempotencyKey: explicitIdempotencyKey,
       });
-      setLastPurchaseResult(outcome);
+      setLastPurchaseResult({
+        ...outcome,
+        wasReplayAttempt: Boolean(explicitIdempotencyKey),
+      });
       await refreshCoreData();
     } catch (err) {
       setErrorBanner(extractApiError(err).message);
     } finally {
       setBuyingProductId(null);
     }
+  }
+
+  async function handleReplayLastPurchase() {
+    if (!lastPurchaseResult?.product?.id || !lastPurchaseResult?.idempotencyKey) {
+      return;
+    }
+    const targetProduct =
+      products.find((p) => p.id === lastPurchaseResult.product.id) || lastPurchaseResult.product;
+    await handleBuyNow(targetProduct, lastPurchaseResult.idempotencyKey);
   }
 
   return (
@@ -101,7 +114,8 @@ export default function App() {
             onClientIdChange={setClientId}
             activeConfig={activeConfig}
             databaseInfo={databaseInfo}
-            onBuyNow={handleBuyNow}
+            onBuyNow={(product) => handleBuyNow(product)}
+            onReplayPurchase={handleReplayLastPurchase}
             buyingProductId={buyingProductId}
             lastPurchaseResult={lastPurchaseResult}
             onNavigate={setActivePage}
@@ -113,7 +127,8 @@ export default function App() {
             products={products}
             clientId={clientId}
             onClientIdChange={setClientId}
-            onBuyNow={handleBuyNow}
+            onBuyNow={(product) => handleBuyNow(product)}
+            onReplayPurchase={handleReplayLastPurchase}
             buyingProductId={buyingProductId}
             lastPurchaseResult={lastPurchaseResult}
           />

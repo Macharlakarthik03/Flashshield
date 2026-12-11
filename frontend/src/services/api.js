@@ -10,6 +10,13 @@ const apiClient = axios.create({
   },
 });
 
+export function generateIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `buy-${crypto.randomUUID()}`;
+  }
+  return `buy-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function extractApiError(error) {
   if (!error.response) {
     return {
@@ -46,13 +53,39 @@ export async function updateConfig(payload) {
   return res.data;
 }
 
+export async function activatePolicy(payload) {
+  const res = await apiClient.post('/api/policy/activate', payload);
+  return res.data;
+}
+
 /**
- * Sends a real purchase request through the active or selected rate limiter.
- * HTTP 429 is returned as a structured rate-limit decision rather than throwing an unhandled exception.
+ * Sends a real Storefront purchase request.
+ * The backend determines the globally active algorithm from MySQL; customer requests never pass an algorithm.
+ * Each new purchase sends a unique Idempotency-Key header so duplicate retries never create duplicate purchases.
  */
-export async function sendPurchaseRequest({ clientId, productId, algorithm }) {
+export async function sendPurchaseRequest({ clientId, productId, idempotencyKey }) {
+  const key = idempotencyKey || generateIdempotencyKey();
   try {
-    const res = await apiClient.post('/api/purchase', { clientId, productId, algorithm });
+    const res = await apiClient.post(
+      '/api/purchase',
+      { clientId, productId },
+      { headers: { 'Idempotency-Key': key } }
+    );
+    return { ...res.data, idempotencyKey: key };
+  } catch (error) {
+    if (error.response && error.response.status === 429) {
+      return { ...error.response.data, idempotencyKey: key };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Executes an isolated independent algorithm test without modifying the global Storefront policy.
+ */
+export async function sendIndependentTest(algorithm, payload) {
+  try {
+    const res = await apiClient.post(`/api/test/${encodeURIComponent(algorithm)}`, payload);
     return res.data;
   } catch (error) {
     if (error.response && error.response.status === 429) {
@@ -60,6 +93,15 @@ export async function sendPurchaseRequest({ clientId, productId, algorithm }) {
     }
     throw error;
   }
+}
+
+export async function fetchAlgorithmState(algorithm, { clientId, scope = 'test' } = {}) {
+  const params = { scope };
+  if (clientId) params.clientId = clientId;
+  const res = await apiClient.get(`/api/algorithms/${encodeURIComponent(algorithm)}/state`, {
+    params,
+  });
+  return res.data;
 }
 
 export async function runSimulation(payload) {
@@ -72,8 +114,10 @@ export async function fetchDashboard() {
   return res.data;
 }
 
-export async function fetchSlidingWindowState(clientId) {
-  const params = clientId ? { clientId } : {};
+export async function fetchSlidingWindowState(clientId, scope) {
+  const params = {};
+  if (clientId) params.clientId = clientId;
+  if (scope) params.scope = scope;
   const res = await apiClient.get('/api/sliding-window-state', { params });
   return res.data;
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import AdminLayout from '../components/AdminLayout';
 import { AlertCircleIcon, CheckCircleIcon, ZapIcon } from '../components/Icons';
 import { extractApiError, runSimulation } from '../services/api';
@@ -20,9 +20,14 @@ export default function SimulatorPage({
   const [isRunning, setIsRunning] = useState(false);
   const [report, setReport] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const submitLockRef = useRef(false);
 
   async function handleRun(e) {
     e.preventDefault();
+    if (submitLockRef.current) {
+      return;
+    }
+    submitLockRef.current = true;
     setIsRunning(true);
     setErrorMsg('');
     try {
@@ -37,11 +42,12 @@ export default function SimulatorPage({
       });
       setReport(data);
       if (onDataChanged) {
-        onDataChanged();
+        await onDataChanged();
       }
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
     } finally {
+      submitLockRef.current = false;
       setIsRunning(false);
     }
   }
@@ -63,8 +69,17 @@ export default function SimulatorPage({
           <h2>Purchase Request Burst Simulator</h2>
           <p>
             Dispatch real request bursts to <code>POST /api/simulate</code> and inspect live
-            ALLOW/BLOCK outcomes persisted to the backend.
+            ALLOW/BLOCK outcomes using isolated test counters.
           </p>
+        </div>
+      </div>
+
+      <div className="alert alert-info">
+        <AlertCircleIcon size={18} />
+        <div style={{ fontSize: '0.85rem' }}>
+          <strong>Isolated Simulation:</strong> Simulations run in independent test mode (
+          <code>source = simulator</code>) and never overwrite the globally active Storefront
+          algorithm (<span className="mono">{activeConfig?.algorithm || 'loading'}</span>).
         </div>
       </div>
 

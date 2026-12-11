@@ -4,12 +4,13 @@ import {
   AlertCircleIcon,
   CheckCircleIcon,
   RefreshIcon,
+  ShieldIcon,
   ZapIcon,
 } from '../components/Icons';
 import {
   extractApiError,
   fetchSlidingWindowState,
-  sendPurchaseRequest,
+  sendIndependentTest,
 } from '../services/api';
 
 export default function SlidingWindowPage({
@@ -19,17 +20,27 @@ export default function SlidingWindowPage({
   activePage,
   onNavigate,
 }) {
-  const [clientId, setClientId] = useState(defaultClientId || 'shopper-1');
+  const [clientId, setClientId] = useState(defaultClientId || 'sw-tester-1');
+  const [scope, setScope] = useState('test');
+  const [testLimit, setTestLimit] = useState(
+    activeConfig?.algorithms?.['sliding-window']?.limit || activeConfig?.limit || 5
+  );
+  const [testWindowSec, setTestWindowSec] = useState(
+    (activeConfig?.algorithms?.['sliding-window']?.windowMs || activeConfig?.windowMs || 10000) / 1000
+  );
   const [stateData, setStateData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [lastProbe, setLastProbe] = useState(null);
 
-  async function loadState(targetClientId = clientId) {
+  async function loadState(targetClientId = clientId, targetScope = scope) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const data = await fetchSlidingWindowState(targetClientId);
+      const data = await fetchSlidingWindowState(
+        targetClientId.trim() || 'sw-tester-1',
+        targetScope
+      );
       setStateData(data);
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
@@ -39,19 +50,33 @@ export default function SlidingWindowPage({
   }
 
   useEffect(() => {
-    loadState(clientId);
-  }, []);
+    loadState(clientId, scope);
+  }, [scope]);
 
   async function handleProbeRequest() {
     setErrorMsg('');
+    const parsedLimit = Number(testLimit);
+    const parsedWindowMs = Math.round(Number(testWindowSec) * 1000);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 10000) {
+      setErrorMsg('Test Limit must be a whole number between 1 and 10000.');
+      return;
+    }
+    if (!Number.isFinite(parsedWindowMs) || parsedWindowMs < 100 || parsedWindowMs > 3600000) {
+      setErrorMsg('Test Window Duration must be between 0.1 and 3600 seconds.');
+      return;
+    }
+
     try {
-      const res = await sendPurchaseRequest({
-        clientId: clientId.trim() || 'shopper-1',
+      const targetClient = clientId.trim() || 'sw-tester-1';
+      const res = await sendIndependentTest('sliding-window', {
+        clientId: targetClient,
         productId: 'prod-101',
-        algorithm: 'sliding-window',
+        limit: parsedLimit,
+        windowMs: parsedWindowMs,
       });
       setLastProbe(res);
-      await loadState(clientId.trim() || 'shopper-1');
+      setScope('test');
+      await loadState(targetClient, 'test');
       if (onDataChanged) onDataChanged();
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
@@ -70,32 +95,46 @@ export default function SlidingWindowPage({
     <AdminLayout
       activePage={activePage}
       onNavigate={onNavigate}
-      activeAlgorithm={activeConfig?.algorithm}
+      activeAlgorithm={stateData?.globalActiveAlgorithm || activeConfig?.algorithm}
     >
       <div className="section-heading" style={{ marginTop: 0 }}>
         <div>
           <h2>Sliding Window Counter Dashboard</h2>
           <p>
-            Live inspection from <code>GET /api/sliding-window-state</code> showing weighted
-            previous-window carry-over and remaining capacity.
+            Independent testing &amp; live inspection from <code>GET /api/sliding-window-state</code>.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary" onClick={() => loadState(clientId)}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => loadState(clientId, scope)}
+          >
             <RefreshIcon size={15} />
             <span>Refresh State</span>
           </button>
           <button type="button" className="btn btn-primary" onClick={handleProbeRequest}>
             <ZapIcon size={15} />
-            <span>Send 1 Sliding-Window Request</span>
+            <span>Send 1 Sliding-Window Test</span>
           </button>
+        </div>
+      </div>
+
+      <div className="alert alert-info">
+        <ShieldIcon size={18} />
+        <div style={{ fontSize: '0.85rem' }}>
+          <strong>Isolated Independent Testing:</strong> Testing here runs{' '}
+          <code>sliding-window</code> on isolated test state and never alters the globally active
+          Storefront algorithm (
+          <span className="mono">{stateData?.globalActiveAlgorithm || activeConfig?.algorithm}</span>
+          ).
         </div>
       </div>
 
       <div className="panel">
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="sw-client-input">Inspect Client ID</label>
+            <label htmlFor="sw-client-input">Test Client ID</label>
             <input
               id="sw-client-input"
               type="text"
@@ -104,15 +143,52 @@ export default function SlidingWindowPage({
             />
           </div>
 
+          <div className="field">
+            <label htmlFor="sw-limit-input">Test Request Limit</label>
+            <input
+              id="sw-limit-input"
+              type="number"
+              min="1"
+              max="10000"
+              value={testLimit}
+              onChange={(e) => setTestLimit(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="sw-window-input">Test Window (seconds)</label>
+            <input
+              id="sw-window-input"
+              type="number"
+              min="0.1"
+              max="3600"
+              step="0.5"
+              value={testWindowSec}
+              onChange={(e) => setTestWindowSec(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="sw-scope-select">Inspect Counter Scope</label>
+            <select
+              id="sw-scope-select"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+            >
+              <option value="test">Independent Test Counters</option>
+              <option value="storefront">Live Storefront Counters</option>
+            </select>
+          </div>
+
           {stateData?.clients?.length > 0 && (
             <div className="field">
-              <label htmlFor="sw-client-select">Tracked Active Clients</label>
+              <label htmlFor="sw-client-select">Tracked Clients ({scope})</label>
               <select
                 id="sw-client-select"
                 value={clientId}
                 onChange={(e) => {
                   setClientId(e.target.value);
-                  loadState(e.target.value);
+                  loadState(e.target.value, scope);
                 }}
               >
                 {stateData.clients.map((c) => (
@@ -165,9 +241,7 @@ export default function SlidingWindowPage({
 
             <div className="stat-card">
               <div className="stat-label">Elapsed Time</div>
-              <div className="stat-value">
-                {(active.elapsedMs / 1000).toFixed(2)}s
-              </div>
+              <div className="stat-value">{(active.elapsedMs / 1000).toFixed(2)}s</div>
               <div className="stat-hint">Out of {(active.windowDurationMs / 1000).toFixed(1)}s</div>
             </div>
 
@@ -180,7 +254,7 @@ export default function SlidingWindowPage({
             <div className="stat-card">
               <div className="stat-label">Request Limit</div>
               <div className="stat-value">{active.limit}</div>
-              <div className="stat-hint">Configured cap</div>
+              <div className="stat-hint">Scope: {stateData.scope}</div>
             </div>
 
             <div className="stat-card">

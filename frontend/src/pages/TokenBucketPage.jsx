@@ -1,17 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import AdminLayout from '../components/AdminLayout';
 import {
   AlertCircleIcon,
   CheckCircleIcon,
   DropletIcon,
   RefreshIcon,
+  ShieldIcon,
   ZapIcon,
 } from '../components/Icons';
 import {
   extractApiError,
+  fetchAlgorithmState,
   fetchDashboard,
-  fetchLogs,
-  sendPurchaseRequest,
+  sendIndependentTest,
 } from '../services/api';
 
 export default function TokenBucketPage({
@@ -21,25 +22,35 @@ export default function TokenBucketPage({
   activePage,
   onNavigate,
 }) {
-  const [clientId, setClientId] = useState(defaultClientId || 'shopper-1');
+  const [clientId, setClientId] = useState(defaultClientId || 'tb-tester-1');
+  const [scope, setScope] = useState('test');
+  const [testCapacity, setTestCapacity] = useState(
+    activeConfig?.algorithms?.['token-bucket']?.capacity || activeConfig?.limit || 5
+  );
+  const [testRefillRate, setTestRefillRate] = useState(
+    activeConfig?.algorithms?.['token-bucket']?.refillRatePerSec ||
+      activeConfig?.refillRatePerSec ||
+      0.5
+  );
+  const [statePayload, setStatePayload] = useState(null);
   const [dashboard, setDashboard] = useState(null);
-  const [tbLogs, setTbLogs] = useState([]);
-  const [nowMs, setNowMs] = useState(Date.now());
   const [loading, setLoading] = useState(true);
   const [probeInfo, setProbeInfo] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
-  async function loadData() {
+  async function loadData(targetClient = clientId, targetScope = scope) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [dashData, logsData] = await Promise.all([
+      const [algoState, dashData] = await Promise.all([
+        fetchAlgorithmState('token-bucket', {
+          clientId: targetClient.trim() || 'tb-tester-1',
+          scope: targetScope,
+        }),
         fetchDashboard(),
-        fetchLogs({ algorithm: 'token-bucket', sort: 'newest' }),
       ]);
+      setStatePayload(algoState);
       setDashboard(dashData);
-      setTbLogs(logsData.logs || []);
-      setNowMs(Date.now());
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
     } finally {
@@ -48,55 +59,44 @@ export default function TokenBucketPage({
   }
 
   useEffect(() => {
-    loadData();
-    const timer = setInterval(() => setNowMs(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, []);
+    loadData(clientId, scope);
+  }, [scope]);
 
   async function handleProbe() {
     setErrorMsg('');
+    const parsedCapacity = Number(testCapacity);
+    const parsedRefill = Number(testRefillRate);
+    if (!Number.isInteger(parsedCapacity) || parsedCapacity < 1 || parsedCapacity > 10000) {
+      setErrorMsg('Test Bucket Capacity must be a whole number between 1 and 10000.');
+      return;
+    }
+    if (!Number.isFinite(parsedRefill) || parsedRefill <= 0 || parsedRefill > 100000) {
+      setErrorMsg('Test Refill Rate must be greater than 0.');
+      return;
+    }
+
     try {
-      const res = await sendPurchaseRequest({
-        clientId: clientId.trim() || 'shopper-1',
+      const res = await sendIndependentTest('token-bucket', {
+        clientId: clientId.trim() || 'tb-tester-1',
         productId: 'prod-101',
-        algorithm: 'token-bucket',
+        capacity: parsedCapacity,
+        refillRatePerSec: parsedRefill,
       });
       setProbeInfo(res);
-      await loadData();
+      setScope('test');
+      await loadData(clientId, 'test');
       if (onDataChanged) onDataChanged();
     } catch (err) {
       setErrorMsg(extractApiError(err).message);
     }
   }
 
-  const config = dashboard?.config || activeConfig || {
-    limit: 5,
-    windowMs: 10000,
-    refillRatePerSec: 0.5,
-  };
-  const capacity = config.limit || 5;
-  const refillRatePerSec = config.refillRatePerSec || capacity / ((config.windowMs || 10000) / 1000);
-  const cleanClient = clientId.trim() || 'shopper-1';
-
-  const latestClientLog = useMemo(() => {
-    return tbLogs.find((l) => l.clientId === cleanClient) || null;
-  }, [tbLogs, cleanClient]);
-
-  // Compute live lazy-refill token estimate grounded in backend's lastRefillMs and tokensAvailable
-  const availableTokens = useMemo(() => {
-    if (!latestClientLog || !latestClientLog.details) {
-      return capacity;
-    }
-    const d = latestClientLog.details;
-    const baseTokens = Number(d.tokensAvailable ?? capacity);
-    const lastRefill = Number(d.lastRefillMs ?? latestClientLog.timestampMs ?? nowMs);
-    const elapsedSec = Math.max(0, (nowMs - lastRefill) / 1000);
-    const refilled = elapsedSec * Number(d.refillRatePerSec ?? refillRatePerSec);
-    return Number(Math.min(d.capacity ?? capacity, baseTokens + refilled).toFixed(2));
-  }, [latestClientLog, nowMs, capacity, refillRatePerSec]);
-
+  const activeClient = statePayload?.activeClient;
+  const capacity = activeClient?.capacity || Number(testCapacity) || 5;
+  const refillRatePerSec = activeClient?.refillRatePerSec || Number(testRefillRate) || 0.5;
+  const availableTokens = activeClient?.tokensAvailable ?? capacity;
   const fillPct = Math.min(100, Math.round((availableTokens / capacity) * 100));
-  const wholeTokens = Math.floor(availableTokens);
+  const wholeTokens = Math.floor(availableTokens + 1e-9);
 
   const tbSummary = dashboard?.algorithmBreakdown?.find((a) => a.algorithm === 'token-bucket') || {
     total: 0,
@@ -110,32 +110,45 @@ export default function TokenBucketPage({
     <AdminLayout
       activePage={activePage}
       onNavigate={onNavigate}
-      activeAlgorithm={config.algorithm}
+      activeAlgorithm={statePayload?.globalActiveAlgorithm || activeConfig?.algorithm}
     >
       <div className="section-heading" style={{ marginTop: 0 }}>
         <div>
           <h2>Token Bucket Dashboard</h2>
           <p>
-            Lazy-refill bucket model: bursts up to capacity while refilling continuously at{' '}
+            Independent lazy-refill testing &amp; live token inspection at{' '}
             <span className="mono">{refillRatePerSec} tokens/sec</span> without background timers.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary" onClick={loadData}>
+          <button type="button" className="btn btn-secondary" onClick={() => loadData(clientId, scope)}>
             <RefreshIcon size={15} />
             <span>Refresh</span>
           </button>
           <button type="button" className="btn btn-primary" onClick={handleProbe}>
             <ZapIcon size={15} />
-            <span>Send 1 Token-Bucket Request</span>
+            <span>Send 1 Token-Bucket Test</span>
           </button>
+        </div>
+      </div>
+
+      <div className="alert alert-info">
+        <ShieldIcon size={18} />
+        <div style={{ fontSize: '0.85rem' }}>
+          <strong>Isolated Independent Testing:</strong> Testing here runs{' '}
+          <code>token-bucket</code> against isolated test buckets and does <strong>not</strong>{' '}
+          modify the globally active Storefront algorithm (
+          <span className="mono">
+            {statePayload?.globalActiveAlgorithm || activeConfig?.algorithm}
+          </span>
+          ).
         </div>
       </div>
 
       <div className="panel">
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="tb-client">Inspect / Test Client ID</label>
+            <label htmlFor="tb-client">Test Client ID</label>
             <input
               id="tb-client"
               type="text"
@@ -144,17 +157,34 @@ export default function TokenBucketPage({
             />
           </div>
           <div className="field">
-            <label>Last Backend Refill Timestamp</label>
+            <label htmlFor="tb-capacity">Test Bucket Capacity</label>
             <input
-              type="text"
-              className="mono"
-              value={
-                latestClientLog
-                  ? new Date(latestClientLog.timestamp).toLocaleTimeString()
-                  : 'Full bucket (no requests yet)'
-              }
-              readOnly
+              id="tb-capacity"
+              type="number"
+              min="1"
+              max="10000"
+              value={testCapacity}
+              onChange={(e) => setTestCapacity(e.target.value)}
             />
+          </div>
+          <div className="field">
+            <label htmlFor="tb-rate">Test Refill Rate (tokens/sec)</label>
+            <input
+              id="tb-rate"
+              type="number"
+              min="0.01"
+              max="100000"
+              step="0.1"
+              value={testRefillRate}
+              onChange={(e) => setTestRefillRate(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="tb-scope">Inspect Bucket Scope</label>
+            <select id="tb-scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <option value="test">Independent Test Buckets</option>
+              <option value="storefront">Live Storefront Buckets</option>
+            </select>
           </div>
         </div>
       </div>
@@ -180,7 +210,7 @@ export default function TokenBucketPage({
         </div>
       )}
 
-      {loading && !dashboard ? (
+      {loading && !statePayload ? (
         <div className="panel">Loading Token Bucket telemetry...</div>
       ) : (
         <>
@@ -188,7 +218,7 @@ export default function TokenBucketPage({
             <div className="stat-card">
               <div className="stat-label">Bucket Capacity</div>
               <div className="stat-value">{capacity}</div>
-              <div className="stat-hint">Maximum stored tokens</div>
+              <div className="stat-hint">Scope: {scope}</div>
             </div>
 
             <div className="stat-card">
@@ -199,7 +229,7 @@ export default function TokenBucketPage({
               <div className={`stat-value ${wholeTokens >= 1 ? 'text-teal' : 'text-danger'}`}>
                 {availableTokens}
               </div>
-              <div className="stat-hint">Client: {cleanClient}</div>
+              <div className="stat-hint">Client: {clientId.trim() || 'tb-tester-1'}</div>
             </div>
 
             <div className="stat-card">
@@ -211,7 +241,7 @@ export default function TokenBucketPage({
             <div className="stat-card">
               <div className="stat-label">Allowed Requests</div>
               <div className="stat-value text-success">{tbSummary.allowed}</div>
-              <div className="stat-hint">Across all clients</div>
+              <div className="stat-hint">Recorded under token-bucket</div>
             </div>
 
             <div className="stat-card">
@@ -226,8 +256,8 @@ export default function TokenBucketPage({
               <div>
                 <h3 className="panel-title">Bucket Level &amp; Lazy Refill Telemetry</h3>
                 <p className="panel-subtitle">
-                  Each admitted request consumes 1 token. Tokens regenerate proportionally with
-                  elapsed time.
+                  Each admitted request consumes 1 token. Refreshing queries the backend&apos;s
+                  lazy-refill calculation.
                 </p>
               </div>
               <span className={`badge ${wholeTokens >= 1 ? 'badge-allow' : 'badge-block'}`}>
@@ -267,9 +297,9 @@ export default function TokenBucketPage({
             </div>
 
             <div className="formula-box">
-              refilled = ((nowMs - lastRefillMs) / 1000) × {refillRatePerSec}
+              refilledTokens = (elapsedMs / 1000) × {refillRatePerSec}
               <br />
-              availableTokens = min({capacity}, lastTokens + refilled) ={' '}
+              availableTokens = min({capacity}, storedTokens + refilledTokens) ={' '}
               <span className="formula-highlight">{availableTokens}</span>
               <br />
               decision = availableTokens &gt;= 1 ?{' '}

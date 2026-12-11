@@ -18,7 +18,7 @@ const ALGORITHM_PROFILES = [
     timeComplexity: 'O(1) per request',
     spaceComplexity: 'O(1) per client (3 fields)',
     boundaryBehavior: 'Eliminates boundary spike using weighted previous-window overlap.',
-    tradeOff: 'Minimal arithmetic overhead (~1 us) for smooth burst protection.',
+    tradeOff: 'Uses constant arithmetic to smooth boundary bursts.',
   },
   {
     id: 'token-bucket',
@@ -92,6 +92,17 @@ export default function ComparisonPage({ activeConfig, activePage, onNavigate })
             <BarChartIcon size={19} />
             <div>
               <strong>Headline Benchmark Result:</strong> {results.headlineFinding.description}
+              <p className="panel-subtitle" style={{ margin: '0.5rem 0 0' }}>
+                Simulated timestamps: {results.workloads.boundaryCluster.timeSpanMs[0]}–
+                {results.workloads.boundaryCluster.timeSpanMs[1]} ms (
+                {results.headlineFinding.boundaryClusterSpanMs} ms span). Execution time is
+                separately measured with <code>process.hrtime.bigint()</code>; it excludes HTTP,
+                MySQL, and frontend overhead.
+              </p>
+              <p className="panel-subtitle" style={{ margin: '0.25rem 0 0' }}>
+                Generated {new Date(results.generatedAt).toLocaleString()} on Node.js{' '}
+                {results.nodeVersion} ({results.platform}).
+              </p>
             </div>
           </div>
 
@@ -101,7 +112,10 @@ export default function ComparisonPage({ activeConfig, activePage, onNavigate })
               <div className="stat-value">
                 {results.configuration.limit} / {results.configuration.windowMs / 1000}s
               </div>
-              <div className="stat-hint">100 clustered requests in 990ms</div>
+              <div className="stat-hint">
+                {results.workloads.boundaryCluster.datasetSize} clustered requests in{' '}
+                {results.headlineFinding.boundaryClusterSpanMs}ms
+              </div>
             </div>
             <div className="stat-card">
               <div className="stat-label">Fixed Window Admitted</div>
@@ -229,7 +243,9 @@ export default function ComparisonPage({ activeConfig, activePage, onNavigate })
                   <h3 className="panel-title">
                     Memory Footprint ({results.memoryFootprint.clientCount.toLocaleString()} Clients)
                   </h3>
-                  <p className="panel-subtitle">Verifies O(1) space per tracked client.</p>
+                  <p className="panel-subtitle">
+                    Approximate V8 heap delta for unique client state; not exact retained size.
+                  </p>
                 </div>
               </div>
               <div className="table-wrap">
