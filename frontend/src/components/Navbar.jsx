@@ -103,8 +103,10 @@ export default function Navbar({
                 {activeConfig.algorithm}
               </span>
             )}
-            <span className={`status-pill ${backendOnline ? 'online' : 'offline'}`}>
-              {backendOnline
+            <span className={`status-pill ${backendOnline === null ? '' : backendOnline ? 'online' : 'offline'}`}>
+              {backendOnline === null
+                ? 'Connecting...'
+                : backendOnline
                 ? `Connected${databaseInfo?.engine ? ` (${databaseInfo.engine})` : ''}`
                 : 'Service Offline'}
             </span>
