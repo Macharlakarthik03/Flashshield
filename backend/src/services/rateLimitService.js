@@ -100,8 +100,12 @@ function normalizeConfig(rawConfig, fallback) {
 class RateLimitService {
   constructor({ productsPath, benchmarkResultsPath, database, now = () => Date.now() } = {}) {
     this.productsPath = productsPath || path.join(__dirname, '../data/products.json');
+    // Repo-level results are used when present (local dev / monorepo). When only /backend is
+    // deployed (Railway root directory), fall back to the copy bundled inside backend/.
+    const repoResultsPath = path.join(__dirname, '../../../benchmarks/results/benchmark-results.json');
+    const bundledResultsPath = path.join(__dirname, '../../benchmarks/benchmark-results.json');
     this.benchmarkResultsPath =
-      benchmarkResultsPath || path.join(__dirname, '../../../benchmarks/results/benchmark-results.json');
+      benchmarkResultsPath || (fs.existsSync(repoResultsPath) ? repoResultsPath : bundledResultsPath);
 
     this.products = [];
     const initialIso = new Date(now()).toISOString();
