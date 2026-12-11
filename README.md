@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # FlashShield — E-Commerce Flash Sale Protection System Using API Rate Limiting Algorithms
 
 > **Academic Mapping:** SNIST Y24 Phase-2 Project — **ApiRateManager**  
@@ -370,3 +371,8 @@ Measured on **Node.js `v24.18.0` (`win32-x64`)** (full data in [`benchmarks/resu
 2. Cross-instance coordination is provided by a single MySQL server; database availability and transaction throughput remain dependencies for every purchase decision.
 3. Browser checks cover the locally shared running app. A fully responsive-device matrix and all browser-engine combinations have not been tested.
 4. No authentication, login, or payment gateway is included by design. A successful purchase API response means the request was accepted for processing, not that payment or stock reservation completed.
+=======
+# Flashshield
+>>>>>>> db422bcb22960a83e9400688f4ce1f5b7b219ca4
+#   F l a s h s h i e l d 1  
+ 
